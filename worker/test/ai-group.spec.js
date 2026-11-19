@@ -68,6 +68,33 @@ describe('AI Group', () => {
 		expect(JSON.stringify(body).includes(QWEN)).toBe(false);
 	});
 
+	it('includes selected Skill Notes and the per-turn discussion role in the model request', async () => {
+		const mock = vi.fn(async (url) => (String(url).includes('github.com') ? Response.json({ login: 'anthonymankaho' }) : completion('structured reply')));
+		vi.stubGlobal('fetch', mock);
+		const response = await worker.fetch(request({
+			message: 'Review this plan',
+			targets: targets.slice(1, 2),
+			discussion: { round: 3, role: 'challenger', facilitator: true, summaryDue: true },
+			skills: [{ name: 'Critical Review', instructions: 'Check assumptions and cite exact risks.' }],
+		}), ENV);
+		expect(response.status).toBe(200);
+		const providerCall = mock.mock.calls.find((call) => String(call[0]).includes('qwen'));
+		const requestBody = JSON.parse(providerCall[1].body);
+		expect(requestBody.messages[0].content).toContain('Your role is Challenger');
+		expect(requestBody.messages[0].content).toContain('This is a summary round');
+		expect(requestBody.messages[1].content).toContain('Critical Review');
+		expect(requestBody.messages[1].content).toContain('Check assumptions and cite exact risks.');
+	});
+
+	it('rejects too many Skills before calling external services', async () => {
+		const mock = vi.fn();
+		vi.stubGlobal('fetch', mock);
+		const skills = Array.from({ length: 4 }, (_, index) => ({ name: `Skill ${index}`, instructions: 'Guidance' }));
+		const response = await worker.fetch(request({ message: 'Hello', targets: targets.slice(0, 1), skills }), ENV);
+		expect(response.status).toBe(400);
+		expect(mock).not.toHaveBeenCalled();
+	});
+
 	it('returns a column error when that provider has no secret', async () => {
 		const mock = vi.fn(async (url) => (String(url).includes('github.com') ? Response.json({ login: 'anthonymankaho' }) : completion('ok')));
 		vi.stubGlobal('fetch', mock);

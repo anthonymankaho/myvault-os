@@ -16,6 +16,13 @@
     main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; flex: 1; min-height: 0; gap: 10px; padding: 12px; }
     .roster { display: flex; flex-direction: column; gap: 8px; }
     .members { display: flex; flex-wrap: wrap; gap: 8px; }
+    .skill-picker { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+    .skill-picker summary { cursor: pointer; font-weight: 600; }
+    .skill-help { margin: 4px 0 6px; color: var(--muted); font-size: 11px; }
+    #skill-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 92px; overflow: auto; }
+    .skill-choice { display: inline-flex; align-items: flex-start; gap: 6px; min-width: min(260px, 100%); max-width: 360px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 12px; }
+    .skill-choice span { display: flex; flex-direction: column; min-width: 0; }
+    .skill-choice small { color: var(--muted); font-size: 10px; line-height: 1.3; }
     .member { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
     .order { min-width: 1.1em; color: var(--accent); font-size: 12px; font-weight: 700; }
     .policy { margin: 0; color: var(--muted); font-size: 12px; }
@@ -62,6 +69,11 @@
   </header>
   <main>
     <div class="roster">
+      <details id="skill-picker" class="skill-picker">
+        <summary>Use MyVault Skills / 使用 MyVault Skills</summary>
+        <p class="skill-help">Select up to 3 Skills. Their Notes are included while selected; nothing is saved to AI Group history. / 最多選 3 項；勾選時會附上備註，但不會另外儲存在 AI Group 歷史中。</p>
+        <div id="skill-list"></div>
+      </details>
       <div class="members" id="members" aria-label="Group members"></div>
       <p id="policy" class="policy">Members take turns in a rotating order. Keep each reply under 100 words and use: Agree/disagree (reason), Suggestion, Open question (or None). Disagree with a specific point and offer an alternative. Roles rotate: proposer, challenger, completeness checker, summarizer. Every third round, the facilitator records the shared view, unresolved points, decision log, and one testable next action. <span lang="zh-Hant">成員輪流發言，每輪輪換順序。每次回覆不超過 100 字，並使用：同意／不同意（原因）、建議、待釐清問題（或「無」）。不同意時請指出具體觀點並提出替代方案。角色輪換：提議者、質疑者、完整性檢查者、摘要者。每三輪由主持人記錄共識、未解決事項、決定紀錄及一項可驗證的下一步。</span></p>
     </div>
@@ -83,6 +95,7 @@
   <script>
     const API = "https://myvault-api.anthonym-354.workers.dev";
     const TOKEN_KEY = "myvault_token";
+    const CACHE_KEY = "myvault_cache";
     const PROVIDERS = [
       { id: "grok", name: "Grok", models: ["grok-4.7"] },
       { id: "qwen", name: "Qwen", models: ["qwen3.8-flash", "qwen3.8-max"] },
@@ -101,12 +114,15 @@
       files: [],
       fileSeq: 0,
       selected: { grok: true, qwen: true, deepseek: true, nvidia: true },
+      availableSkills: readVaultSkills(),
+      selectedSkillIds: new Set(),
       models: Object.fromEntries(PROVIDERS.map((provider) => [provider.id, provider.models[0]])),
       thread: [],
       turn: 0,
       asking: false,
     };
     const members = document.querySelector("#members");
+    const skillList = document.querySelector("#skill-list");
     const thread = document.querySelector("#thread");
     const chips = document.querySelector("#chips");
     const fileInput = document.querySelector("#file");
@@ -123,6 +139,21 @@
       status.textContent = text;
       status.dataset.kind = kind || "";
     }
+    function skillId(skill) { return String(skill.id || skill.name || ""); }
+    function readVaultSkills() {
+      try {
+        const vault = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
+        return Array.isArray(vault.skills) ? vault.skills.filter((skill) => skill && typeof skill.name === "string" && skill.name.trim()) : [];
+      } catch { return []; }
+    }
+    function renderSkills() {
+      if (!state.availableSkills.length) {
+        skillList.innerHTML = '<span class="skill-help">No Skills found in this browser\'s MyVault cache. Open MyVault OS and sync your Skills first. / 此瀏覽器的 MyVault 快取中沒有 Skills；請先返回 MyVault OS 載入或同步 Skills。</span>';
+        return;
+      }
+      skillList.innerHTML = state.availableSkills.map((skill, index) => `
+        <label class="skill-choice"><input type="checkbox" data-skill-index="${index}" ${state.selectedSkillIds.has(skillId(skill)) ? "checked" : ""} ${state.asking ? "disabled" : ""}><span><strong>${escapeHtml(skill.name)}</strong><small>${escapeHtml(String(skill.notes || "No Notes").slice(0, 180))}</small></span></label>`).join("");
+    }
     function render() {
       let place = 0;
       members.innerHTML = PROVIDERS.map((provider) => {
@@ -137,6 +168,7 @@
           </select>
         </label>`;
       }).join("");
+      renderSkills();
       thread.innerHTML = state.thread.length
         ? state.thread.map((message) => {
           const mine = message.role === "user";
@@ -174,6 +206,28 @@
       });
     }
 
+    skillList.addEventListener("change", (event) => {
+      const input = event.target.closest("[data-skill-index]");
+      if (!input) return;
+      const skill = state.availableSkills[Number(input.dataset.skillIndex)];
+      if (!skill) return;
+      if (input.checked && state.selectedSkillIds.size >= 3) {
+        input.checked = false;
+        setStatus("Choose up to 3 Skills per request. 每次最多選 3 項 Skill。", "error");
+        return;
+      }
+      if (input.checked) state.selectedSkillIds.add(skillId(skill));
+      else state.selectedSkillIds.delete(skillId(skill));
+    });
+
+    window.addEventListener("storage", (event) => {
+      if (event.key !== CACHE_KEY) return;
+      state.availableSkills = readVaultSkills();
+      const currentIds = new Set(state.availableSkills.map(skillId));
+      state.selectedSkillIds = new Set([...state.selectedSkillIds].filter((id) => currentIds.has(id)));
+      renderSkills();
+    });
+
     async function send(event) {
       event.preventDefault();
       const token = localStorage.getItem(TOKEN_KEY);
@@ -185,6 +239,10 @@
       const attachments = state.files.map((file) => (
         file.kind === "image" ? { name: file.name, kind: "image", image: file.image } : { name: file.name, kind: file.kind, text: file.text }
       ));
+      const skills = state.availableSkills
+        .filter((skill) => state.selectedSkillIds.has(skillId(skill)))
+        .slice(0, 3)
+        .map((skill) => ({ name: skill.name, instructions: String(skill.notes || "").slice(0, 4000) }));
       const mentioned = mentionedProviders(message);
       const selectedTargets = PROVIDERS
         .filter((provider) => mentioned.length ? mentioned.includes(provider.id) : state.selected[provider.id])
@@ -210,7 +268,10 @@
       const history = priorHistory();
       const turn = ++state.turn;
       const at = clock();
-      const names = state.files.map((file) => (file.kind === "image" ? `[Image: ${file.name}]` : `[File: ${file.name}]`)).join("\n");
+      const names = [
+        ...state.files.map((file) => (file.kind === "image" ? `[Image: ${file.name}]` : `[File: ${file.name}]`)),
+        ...skills.map((skill) => `[Skill: ${skill.name}]`),
+      ].join("\n");
       state.thread.push({ role: "user", turn, text: [message, names].filter(Boolean).join("\n\n"), at });
       for (const target of targets) {
         const provider = PROVIDERS.find((item) => item.id === target.provider);
@@ -236,7 +297,7 @@
         const provider = PROVIDERS.find((item) => item.id === target.provider);
         setStatus(`${provider.name} is speaking (${index + 1}/${targets.length}). ${provider.name} 正在發言。`);
         try {
-          const body = await askGroup(token, message, [target], attachments, packHistory(history, spoken));
+          const body = await askGroup(token, message, [target], attachments, packHistory(history, spoken), skills);
           const row = (body.results || [])[0];
           if (!row) throw new Error("AI Group is unavailable.");
           fill(target.provider, row.ok ? row.text : row.error, Boolean(row.ok));
@@ -284,11 +345,11 @@
       const peers = fresh.filter((item) => item.text);
       return older.slice(-(24 - peers.length)).concat(peers);
     }
-    async function askGroup(token, message, targets, attachments, history) {
+    async function askGroup(token, message, targets, attachments, history, skills = []) {
       const response = await fetch(API, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ action: "ai-group", payload: { message, targets: targets.map(({ provider, model }) => ({ provider, model })), discussion: targets[0].discussion || null, attachments, history } }),
+        body: JSON.stringify({ action: "ai-group", payload: { message, targets: targets.map(({ provider, model }) => ({ provider, model })), discussion: targets[0].discussion || null, skills, attachments, history } }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "AI Group is unavailable.");
