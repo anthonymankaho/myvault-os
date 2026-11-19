@@ -39,6 +39,34 @@ afterEach(() => {
 });
 
 describe("MyVault API Worker", () => {
+  it("returns only public Google Picker settings to the approved app origin", async () => {
+    const request = makeRequest("google-config");
+    request.headers.set("Origin", ALLOWED_ORIGIN);
+    const response = await worker.fetch(request, {
+      GOOGLE_CLIENT_ID: "public-client-id.apps.googleusercontent.com",
+      GOOGLE_PICKER_API_KEY: "public-picker-key",
+      GOOGLE_PROJECT_NUMBER: "123456789",
+      GOOGLE_CLIENT_SECRET: "must-not-be-returned"
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(ALLOWED_ORIGIN);
+    const body = await response.json();
+    expect(body).toEqual({
+      clientId: "public-client-id.apps.googleusercontent.com",
+      pickerApiKey: "public-picker-key",
+      projectNumber: "123456789",
+      enabled: true
+    });
+    expect(JSON.stringify(body)).not.toContain("must-not-be-returned");
+  });
+
+  it("rejects Google Picker settings requests from unapproved origins", async () => {
+    const request = makeRequest("google-config");
+    request.headers.set("Origin", "https://attacker.example");
+    const response = await worker.fetch(request, { GOOGLE_CLIENT_ID: "public-id" });
+    expect(response.status).toBe(403);
+  });
+
   it("responds to preflight with 204 and exact CORS headers", async () => {
     const response = await worker.fetch(
       new Request("https://myvault-api.example/", { method: "OPTIONS" }),

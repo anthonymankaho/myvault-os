@@ -385,6 +385,11 @@ test("AI Group opens in a new tab and the chat page does not collect API keys", 
   assert.match(page, /nemotron-3-ultra/);
   assert.match(page, /action: "ai-group"/);
   assert.match(page, /id="file"/);
+  assert.match(page, /id="google-drive"/);
+  assert.match(page, /action: "google-config"/);
+  assert.match(page, /https:\/\/www\.googleapis\.com\/auth\/drive\.file/);
+  assert.match(page, /anthonym@meyer-msc\.com/);
+  assert.match(page, /setOAuthToken\(accessToken\)/);
   assert.match(page, /type="file"/);
   assert.match(page, /multiple/);
   assert.match(page, /attachments/);

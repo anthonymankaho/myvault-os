@@ -44,16 +44,17 @@
     .fail .bubble { color: var(--danger); }
     .time { margin: 2px 10px 0; color: var(--muted); font-size: 10px; }
     form { display: flex; flex-direction: column; gap: 8px; }
-    .composer-row { display: flex; align-items: flex-end; gap: 8px; }
+    .composer-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chips:empty { display: none; }
     .chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 12px; }
     .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
     .chip button { min-height: 28px; padding: 0 8px; background: transparent; color: var(--muted); }
     .attach { position: relative; display: inline-flex; align-items: center; min-height: 46px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font-weight: 650; cursor: pointer; }
+    .drive-attach { min-height: 46px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-weight: 650; cursor: pointer; }
     .attach input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
     .attach:has(input:disabled) { opacity: .6; cursor: default; }
-    textarea { flex: 1; min-height: 46px; max-height: 140px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; resize: vertical; }
+    textarea { flex: 1 1 300px; min-width: 0; min-height: 46px; max-height: 140px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; resize: vertical; }
     button[type="submit"] { min-height: 46px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--accent-bg); color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; }
     button:disabled, textarea:disabled { opacity: .6; cursor: default; }
     #status { min-height: 1.2em; margin: 0 16px 10px; color: var(--muted); font-size: 12px; }
@@ -86,6 +87,7 @@
           <input id="file" type="file" multiple aria-label="Attach files 附加檔案">
         </label>
         <label class="visually-hidden" for="message" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">Message 訊息</label>
+        <button type="button" class="drive-attach" id="google-drive" title="Choose a file from your Google Drive">Google Drive</button>
         <textarea id="message" maxlength="4000" placeholder="Message the group 傳訊息到群組"></textarea>
         <button type="submit">Send 送出</button>
       </div>
@@ -120,12 +122,16 @@
       thread: [],
       turn: 0,
       asking: false,
+      googleAccessToken: "",
+      googleTokenExpiresAt: 0,
+      googleConfig: null,
     };
     const members = document.querySelector("#members");
     const skillList = document.querySelector("#skill-list");
     const thread = document.querySelector("#thread");
     const chips = document.querySelector("#chips");
     const fileInput = document.querySelector("#file");
+    const googleDriveButton = document.querySelector("#google-drive");
     const box = document.querySelector("#message");
     const status = document.querySelector("#status");
 
@@ -179,7 +185,7 @@
             <p class="time">${escapeHtml(message.at || "")}${message.model ? ` · ${escapeHtml(message.model)}` : ""}</p>
           </article>`;
         }).join("")
-        : `<p class="empty">The group is quiet. Send a message or attach a file. Ticked members speak one by one. <span lang="zh-Hant">群組還是空的。送出訊息或附加檔案後，已勾選的成員會逐個發言。</span></p>`;
+        : `<p class="empty">The group is quiet. One by one, members take turns after you send a message or attach a file. <span lang="zh-Hant">群組還是空的。送出訊息或附加檔案後，已勾選的成員會逐個發言。</span></p>`;
       thread.scrollTop = thread.scrollHeight;
       chips.innerHTML = state.files.map((file) => `
         <span class="chip">
@@ -194,6 +200,7 @@
       });
       box.disabled = state.asking;
       fileInput.disabled = state.asking;
+      googleDriveButton.disabled = state.asking;
       document.querySelector("button[type=submit]").disabled = state.asking;
       members.querySelectorAll("[data-toggle]").forEach((input) => {
         input.addEventListener("change", () => {
@@ -227,6 +234,135 @@
       state.selectedSkillIds = new Set([...state.selectedSkillIds].filter((id) => currentIds.has(id)));
       renderSkills();
     });
+
+    let googleDriveReadyPromise;
+    function loadGoogleScript(src, ready) {
+      if (ready()) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        let script = document.querySelector(`script[data-google-src="${src}"]`);
+        if (!script) {
+          script = document.createElement("script");
+          script.src = src;
+          script.async = true;
+          script.dataset.googleSrc = src;
+          document.head.append(script);
+        }
+        script.addEventListener("load", resolve, { once: true });
+        script.addEventListener("error", () => reject(new Error("Google Drive could not be initialized.")), { once: true });
+      });
+    }
+    async function prepareGoogleDrive() {
+      if (!googleDriveReadyPromise) {
+        googleDriveReadyPromise = (async () => {
+          const response = await fetch(API, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "google-config", payload: {} }),
+          });
+          if (!response.ok) throw new Error("Google Drive settings could not be loaded.");
+          const config = await response.json();
+          state.googleConfig = config;
+          if (!config.enabled) return config;
+          await Promise.all([
+            loadGoogleScript("https://accounts.google.com/gsi/client", () => Boolean(window.google?.accounts?.oauth2)),
+            loadGoogleScript("https://apis.google.com/js/api.js", () => Boolean(window.gapi)),
+          ]);
+          await new Promise((resolve, reject) => {
+            try { window.gapi.load("picker", { callback: resolve, onerror: () => reject(new Error("Google Picker could not be loaded.")) }); }
+            catch { reject(new Error("Google Picker could not be loaded.")); }
+          });
+          return config;
+        })();
+      }
+      return googleDriveReadyPromise;
+    }
+    function googleAccessToken() {
+      return new Promise((resolve, reject) => {
+        window.google.accounts.oauth2.initTokenClient({
+          client_id: state.googleConfig.clientId,
+          scope: "openid email https://www.googleapis.com/auth/drive.file",
+          login_hint: "anthonym@meyer-msc.com",
+          hd: "meyer-msc.com",
+          callback: async (result) => {
+            if (result.error || !result.access_token) return reject(new Error("Google Drive authorization was not completed."));
+            try {
+              const profileResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${result.access_token}` } });
+              const profile = profileResponse.ok ? await profileResponse.json() : {};
+              if (profile.email !== "anthonym@meyer-msc.com" || profile.email_verified !== true) throw new Error("Sign in with the company Google Workspace account anthonym@meyer-msc.com.");
+              state.googleAccessToken = result.access_token;
+              state.googleTokenExpiresAt = Date.now() + Number(result.expires_in || 3600) * 1000;
+              resolve(result.access_token);
+            } catch (error) {
+              state.googleAccessToken = "";
+              reject(error);
+            }
+          },
+          error_callback: () => reject(new Error("Google sign-in was closed or blocked.")),
+        }).requestAccessToken({ prompt: "select_account" });
+      });
+    }
+    async function readGoogleDriveFile(id, accessToken) {
+      if (state.files.length >= MAX_FILES) throw new Error("Attach at most 8 files.");
+      const headers = { Authorization: `Bearer ${accessToken}` };
+      const metadataResponse = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=id,name,mimeType,size`, { headers });
+      if (!metadataResponse.ok) throw new Error("Google Drive could not read the selected file.");
+      const metadata = await metadataResponse.json();
+      if (Number(metadata.size || 0) > MAX_PDF_BYTES) throw new Error("Keep each Google Drive file under 15 MB.");
+      const googleType = String(metadata.mimeType || "");
+      let url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`;
+      let type = googleType;
+      let name = String(metadata.name || "Google Drive file");
+      if (googleType === "application/vnd.google-apps.document") {
+        url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/export?mimeType=text%2Fplain`;
+        type = "text/plain";
+        if (!name.toLowerCase().endsWith(".txt")) name += ".txt";
+      } else if (googleType === "application/vnd.google-apps.spreadsheet") {
+        url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/export?mimeType=text%2Fcsv`;
+        type = "text/csv";
+        if (!name.toLowerCase().endsWith(".csv")) name += ".csv";
+      } else if (googleType.startsWith("application/vnd.google-apps.")) {
+        url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/export?mimeType=application%2Fpdf`;
+        type = "application/pdf";
+        if (!name.toLowerCase().endsWith(".pdf")) name += ".pdf";
+      }
+      const fileResponse = await fetch(url, { headers });
+      if (!fileResponse.ok) throw new Error("The selected Google Drive file could not be downloaded.");
+      if (Number(fileResponse.headers.get("Content-Length") || 0) > MAX_PDF_BYTES) throw new Error("Keep each Google Drive file under 15 MB.");
+      const fileBlob = await fileResponse.blob();
+      if (fileBlob.size > MAX_PDF_BYTES) throw new Error("Keep each Google Drive file under 15 MB.");
+      const file = new File([fileBlob], name, { type: fileBlob.type || type || "application/octet-stream" });
+      const item = await readAttachment(file);
+      state.files.push({ id: ++state.fileSeq, name: item.name, kind: item.kind, text: item.text, image: item.image });
+      render();
+      setStatus(`${name} is attached. Its contents will be sent only when you press Send.`, "success");
+    }
+    googleDriveButton.addEventListener("click", async () => {
+      if (state.asking) return;
+      try {
+        const config = await prepareGoogleDrive();
+        if (!config.enabled) throw new Error("Google Drive is not configured yet. Add the Google OAuth client ID, Picker API key, and project number to the Worker settings.");
+        const accessToken = state.googleTokenExpiresAt > Date.now() + 60000 ? state.googleAccessToken : await googleAccessToken();
+        const picker = new window.google.picker.PickerBuilder()
+          .setAppId(config.projectNumber)
+          .setOAuthToken(accessToken)
+          .setDeveloperKey(config.pickerApiKey)
+          .setOrigin(window.location.origin)
+          .addView(new window.google.picker.DocsView().setIncludeFolders(false))
+          .setCallback(async (data) => {
+            if (data.action === window.google.picker.Action.PICKED) {
+              try { await readGoogleDriveFile(data.docs[0].id, accessToken); }
+              catch (error) { setStatus(error.message || "Google Drive file could not be attached.", "error"); }
+            } else if (data.action === window.google.picker.Action.CANCEL) {
+              setStatus("Google Drive selection cancelled.", "");
+            }
+          })
+          .build();
+        picker.setVisible(true);
+      } catch (error) {
+        setStatus(error.message || "Google Drive is unavailable.", "error");
+      }
+    });
+    prepareGoogleDrive().catch(() => {});
 
     async function send(event) {
       event.preventDefault();

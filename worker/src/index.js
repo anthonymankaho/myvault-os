@@ -504,6 +504,16 @@ export default {
       }
       case "auth":
         return handleAuth(payload, env, origin);
+      case "google-config":
+        if (origin && !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
+        return new Response(JSON.stringify({
+          clientId: env.GOOGLE_CLIENT_ID || "",
+          pickerApiKey: env.GOOGLE_PICKER_API_KEY || "",
+          projectNumber: env.GOOGLE_PROJECT_NUMBER || "",
+          enabled: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_PICKER_API_KEY && env.GOOGLE_PROJECT_NUMBER)
+        }), {
+          headers: { ...corsHeaders(origin), "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }
+        });
       case "gpl-system":
         return handleAccountingSystem(request.headers.get("Authorization"), env, origin, "gpl", payload);
       case "accounting-system":
