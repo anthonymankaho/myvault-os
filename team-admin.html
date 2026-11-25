@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Access Admin · 團隊存取管理</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --line:#d9dde3; --text:#1c2430; --muted:#5c6675; --accent:#0b6bcb; --ok:#168251; --bad:#b23b36; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12161c; --card:#1b2129; --line:#333c48; --text:#e8ecf1; --muted:#9aa5b1; --accent:#5aa2e8; --ok:#4cc38a; --bad:#e57373; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui,"Segoe UI","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:1100px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:17px; margin:28px 0 10px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); font:inherit; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; }
+  .row > div { flex:1 1 160px; }
+  button { padding:8px 14px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--text); font:inherit; cursor:pointer; margin-top:12px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.small { padding:3px 8px; font-size:12px; margin:2px 2px 2px 0; }
+  button:disabled { opacity:.5; cursor:default; }
+  .hidden { display:none !important; }
+  .status { margin-top:10px; font-size:13px; min-height:18px; }
+  .status.ok { color:var(--ok); } .status.bad { color:var(--bad); }
+  .table-wrap { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; border:1px solid var(--line); }
+  .pill.active { color:var(--ok); border-color:var(--ok); }
+  .pill.suspended { color:var(--bad); border-color:var(--bad); }
+  .toolbar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+  .hint { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Team Access Admin · 團隊存取管理</h1>
+  <p class="sub">Manage colleague accounts for the Qwen Excel/Word add-in. The Qwen API key stays on the server; colleagues sign in with email + password. 管理同事帳號；Qwen key 留在伺服器，同事用電郵＋密碼登入。</p>
+
+  <div class="card">
+    <label for="workerUrl">Team Worker URL · 團隊 Worker 網址</label>
+    <input id="workerUrl" type="url" value="https://excel-qwen-team.anthonym-354.workers.dev" spellcheck="false">
+    <p class="hint">The deployed <code>excel-qwen-team</code> Worker (wrangler <code>--env team</code>). 已部署的 team Worker。</p>
+  </div>
+
+  <div id="loginCard" class="card">
+    <h2 style="margin-top:0">Admin sign in · 管理員登入</h2>
+    <div class="row">
+      <div><label for="email">Email</label><input id="email" type="email" autocomplete="username"></div>
+      <div><label for="password">Password · 密碼</label><input id="password" type="password" autocomplete="current-password"></div>
+    </div>
+    <button id="signIn" class="primary">Sign in · 登入</button>
+    <div id="loginStatus" class="status"></div>
+    <p class="hint">First run? Create the owner account once via <code>POST /api/team/bootstrap</code> (see TEAM-ACCESS.md in the add-in repo). 首次使用請先按 TEAM-ACCESS.md 建立擁有者帳號。</p>
+  </div>
+
+  <div id="dashboard" class="hidden">
+    <div class="card toolbar">
+      <span id="whoami"></span>
+      <span>
+        <button id="refresh" class="small">↻ Refresh · 重新整理</button>
+        <button id="signOut" class="small">Sign out · 登出</button>
+      </span>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Add colleague · 新增同事</h2>
+      <div class="row">
+        <div><label for="newEmail">Email</label><input id="newEmail" type="email"></div>
+        <div><label for="newName">Display name · 名稱</label><input id="newName" type="text"></div>
+        <div><label for="newPassword">Initial password · 初始密碼 (8+)</label><input id="newPassword" type="text"></div>
+        <div><label for="newQuota">Monthly tokens · 每月配額</label><input id="newQuota" type="number" value="1000000" min="0"></div>
+        <div><label for="newRate">Requests/min · 每分鐘</label><input id="newRate" type="number" value="20" min="1"></div>
+      </div>
+      <button id="createUser" class="primary">Create account · 建立帳號</button>
+      <div id="createStatus" class="status"></div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Accounts · 帳號</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Status</th><th>Quota/mo</th><th>Used</th><th>Remaining</th><th>Req/min</th><th>Actions · 操作</th></tr></thead>
+        <tbody id="usersBody"></tbody>
+      </table></div>
+      <div id="usersStatus" class="status"></div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Audit log · 審計紀錄</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Time (UTC)</th><th>Admin</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+        <tbody id="auditBody"></tbody>
+      </table></div>
+    </div>
+  </div>
+</main>
+
+<script>
+'use strict';
+const STORE = 'myvault.team-admin.v1';
+const $ = id => document.getElementById(id);
+let auth = { accessToken: '', refreshToken: '', email: '' };
+try { const s = JSON.parse(localStorage.getItem(STORE) || '{}'); if (s.accessToken) auth = s; } catch {}
+try { const u = localStorage.getItem('myvault.team-admin.url'); if (u) $('workerUrl').value = u; } catch {}
+
+function worker() { return $('workerUrl').value.trim().replace(/\/+$/, ''); }
+function setStatus(el, text, kind) { el.textContent = text || ''; el.className = 'status' + (kind ? ' ' + kind : ''); }
+function saveAuth() { try { localStorage.setItem(STORE, JSON.stringify(auth)); } catch {} }
+
+async function refreshAccess() {
+  if (!auth.refreshToken) return false;
+  try {
+    const res = await fetch(worker() + '/api/team/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: auth.refreshToken }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Refresh failed');
+    auth.accessToken = data.accessToken; auth.refreshToken = data.refreshToken; saveAuth();
+    return true;
+  } catch { auth = { accessToken: '', refreshToken: '', email: '' }; saveAuth(); return false; }
+}
+
+async function api(path, body) {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (auth.accessToken) headers['Authorization'] = 'Bearer ' + auth.accessToken;
+  const send = () => fetch(worker() + path, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined });
+  let res = await send();
+  if (res.status === 401 && await refreshAccess()) { headers['Authorization'] = 'Bearer ' + auth.accessToken; res = await send(); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+function showDashboard(on) {
+  $('loginCard').classList.toggle('hidden', on);
+  $('dashboard').classList.toggle('hidden', !on);
+  if (on) $('whoami').textContent = 'Signed in · 已登入: ' + auth.email;
+}
+
+function cell(row, text) { const td = document.createElement('td'); td.textContent = text; row.append(td); return td; }
+function pill(row, text, cls) { const td = document.createElement('td'); const span = document.createElement('span'); span.className = 'pill ' + cls; span.textContent = text; td.append(span); row.append(td); }
+function actionButton(row, label, fn) { const td = row.lastChild; const b = document.createElement('button'); b.className = 'small'; b.textContent = label; b.addEventListener('click', fn); td.append(b); }
+
+async function loadUsers() {
+  const data = await api('/api/team/admin/users');
+  const body = $('usersBody'); body.replaceChildren();
+  for (const u of data.users || []) {
+    const tr = document.createElement('tr');
+    cell(tr, u.email); cell(tr, u.displayName || ''); cell(tr, u.role);
+    pill(tr, u.status, u.status === 'active' ? 'active' : 'suspended');
+    cell(tr, (u.monthlyQuotaTokens || 0).toLocaleString());
+    cell(tr, (u.usage?.used || 0).toLocaleString());
+    cell(tr, (u.usage?.remaining || 0).toLocaleString());
+    cell(tr, String(u.rateLimitPerMin || ''));
+    cell(tr, '');
+    actionButton(tr, u.status === 'active' ? 'Suspend 停用' : 'Activate 啟用', async () => {
+      try { await api('/api/team/admin/status', { userId: u.id, status: u.status === 'active' ? 'suspended' : 'active' }); await loadAll(); }
+      catch (e) { setStatus($('usersStatus'), e.message, 'bad'); }
+    });
+    actionButton(tr, 'Quota 配額', async () => {
+      const input = prompt('Monthly token quota for ' + u.email + ' · 每月配額', String(u.monthlyQuotaTokens || 0));
+      if (input == null) return;
+      const quota = Number(input);
+      if (!Number.isFinite(quota) || quota < 0) return setStatus($('usersStatus'), 'Invalid quota.', 'bad');
+      try { await api('/api/team/admin/quota', { userId: u.id, monthlyQuotaTokens: quota }); await loadAll(); }
+      catch (e) { setStatus($('usersStatus'), e.message, 'bad'); }
+    });
+    actionButton(tr, 'Reset PW 重設密碼', async () => {
+      const pw = prompt('New password for ' + u.email + ' (8+ chars) · 新密碼');
+      if (pw == null) return;
+      try { await api('/api/team/admin/password', { userId: u.id, newPassword: pw }); setStatus($('usersStatus'), 'Password reset. 已重設。', 'ok'); await loadAll(); }
+      catch (e) { setStatus($('usersStatus'), e.message, 'bad'); }
+    });
+    body.append(tr);
+  }
+  setStatus($('usersStatus'), (data.users || []).length + ' account(s) · period ' + (data.period || ''), 'ok');
+}
+
+async function loadAudit() {
+  const data = await api('/api/team/admin/audit');
+  const body = $('auditBody'); body.replaceChildren();
+  for (const a of data.actions || []) {
+    const tr = document.createElement('tr');
+    cell(tr, a.created_at || ''); cell(tr, a.admin_id || ''); cell(tr, a.action || ''); cell(tr, a.target || ''); cell(tr, a.detail || '');
+    body.append(tr);
+  }
+}
+
+async function loadAll() {
+  try { await loadUsers(); await loadAudit(); }
+  catch (e) {
+    setStatus($('usersStatus'), e.message, 'bad');
+    if (/Sign in|Session expired|Admin access/i.test(e.message)) showDashboard(false);
+  }
+}
+
+$('signIn').addEventListener('click', async () => {
+  const email = $('email').value.trim(), password = $('password').value;
+  if (!email || !password) return setStatus($('loginStatus'), 'Enter email and password. 請輸入電郵和密碼。', 'bad');
+  try { localStorage.setItem('myvault.team-admin.url', worker()); } catch {}
+  try {
+    const res = await fetch(worker() + '/api/team/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    if (data.user?.role !== 'admin') throw new Error('This account is not an admin. 此帳號不是管理員。');
+    auth = { accessToken: data.accessToken, refreshToken: data.refreshToken, email };
+    saveAuth(); $('password').value = '';
+    showDashboard(true); await loadAll();
+  } catch (e) { setStatus($('loginStatus'), e.message, 'bad'); }
+});
+$('password').addEventListener('keydown', e => { if (e.key === 'Enter') $('signIn').click(); });
+
+$('signOut').addEventListener('click', async () => {
+  try { await api('/api/team/logout', { refreshToken: auth.refreshToken }); } catch {}
+  auth = { accessToken: '', refreshToken: '', email: '' }; saveAuth();
+  showDashboard(false);
+});
+$('refresh').addEventListener('click', loadAll);
+
+$('createUser').addEventListener('click', async () => {
+  const body = {
+    email: $('newEmail').value.trim(), displayName: $('newName').value.trim(), password: $('newPassword').value,
+    monthlyQuotaTokens: Number($('newQuota').value), rateLimitPerMin: Number($('newRate').value)
+  };
+  try {
+    await api('/api/team/admin/users', body);
+    setStatus($('createStatus'), 'Created ' + body.email + '. Give them the pane URL + this email + the initial password. 已建立；請給同事 pane 網址＋電郵＋初始密碼。', 'ok');
+    $('newEmail').value = ''; $('newName').value = ''; $('newPassword').value = '';
+    await loadAll();
+  } catch (e) { setStatus($('createStatus'), e.message, 'bad'); }
+});
+
+if (auth.accessToken && auth.refreshToken) { showDashboard(true); loadAll(); }
+</script>
+</body>
+</html>
