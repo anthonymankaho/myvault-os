@@ -18,7 +18,8 @@
   },
   // Secrets, never put in this file: XAI_API_KEY, DASHSCOPE_API_KEY,
   // DEEPSEEK_API_KEY, NVIDIA_API_KEY, GOOGLE_CLIENT_ID, GOOGLE_PICKER_API_KEY,
-  // GOOGLE_PROJECT_NUMBER. Set each with npx wrangler secret put. Restrict the
+  // GOOGLE_PROJECT_NUMBER, HKHRC_EMAIL, HKHRC_PASSWORD.
+  // Set each with npx wrangler secret put. Restrict the
   // Google Picker API key by HTTP referrer; it is public when served to the app.
   // XAI_API_KEY is a Worker secret (npx wrangler secret put XAI_API_KEY).
   // Never put it in this file. MOMO token counts use the QWEN_USAGE KV

@@ -1,5 +1,9 @@
-// Streamable HTTP MCP for the Grok bot. Monthly Tasks only.
+// Streamable HTTP MCP for the Grok bot.
+// Monthly Tasks, plus read-only Meyer HR Connect.
 // Chat notes and other vault collections are never returned.
+
+import { hkhrcGetPage, hkhrcLogin } from "./hkhrc.js";
+import { hkhrcClaimChoices, hkhrcClockDay, hkhrcMedicalClaim, hkhrcReviseTime } from "./hkhrc-tasks.js";
 
 const VAULT_URL = "https://api.github.com/repos/anthonymankaho/myvault-data/contents/vault.json";
 const PROTOCOL_VERSIONS = ["2025-03-26", "2024-11-05"];
@@ -237,6 +241,100 @@ const TOOLS = [
 			additionalProperties: false,
 		},
 	},
+	{
+		name: "hkhrc_login",
+		description: "Sign in to Meyer HR Connect at apps.meyer-mhk.com/hkhrc. Reports success or failure only. Does not return the password, cookies, or payslip.",
+		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	},
+	{
+		name: "hkhrc_clock_day",
+		description: "Read one day on TMS Adjust Daily Record for the signed-in employee. Returns in, out, punch, and final times. Does not change anything. date is YYYY-MM-DD.",
+		inputSchema: {
+			type: "object",
+			properties: { date: { type: "string", description: "Hong Kong date, YYYY-MM-DD." } },
+			required: ["date"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "hkhrc_revise_time",
+		description: "Revise the signed-in employee's final time on TMS Adjust Daily Record. direction in writes FT1. direction out writes the last slot, FT6. time is HH:mm. Jpg photos are converted to PDF and uploaded to that day's Attachments list as EmployeeNo_yyyymmdd_IN.pdf or _OUT.pdf. Send both photos in files. Call first with confirmed false. Post only after the user confirms and confirmed is true. Photos are uploaded even if TMS rejects the time. The errors field quotes TMS.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				date: { type: "string" },
+				direction: { type: "string", description: "in or out" },
+				time: { type: "string", description: "HH:mm in 24-hour time" },
+				confirmed: { type: "boolean" },
+				file_name: { type: "string" },
+				file_base64: { type: "string" },
+				files: {
+					type: "array",
+					items: {
+						type: "object",
+						properties: {
+							direction: { type: "string" },
+							file_name: { type: "string" },
+							file_base64: { type: "string" },
+						},
+						required: ["direction", "file_base64"],
+						additionalProperties: false,
+					},
+				},
+			},
+			required: ["date", "direction", "time"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "hkhrc_claim_choices",
+		description: "List EBC medical-claim claimants, benefit types, claim types, and locations. Read-only. Pass benefit_type after the user picks a benefit to load claim types.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				claimant: { type: "string" },
+				category: { type: "string" },
+				benefit_type: { type: "string" },
+				age_year: { type: "string" },
+			},
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "hkhrc_medical_claim",
+		description: "Submit one EBC medical claim for the signed-in employee and optionally attach a jpg or pdf receipt. Call first with confirmed false to preview. Submit only when the user has confirmed and confirmed is true. Use codes from hkhrc_claim_choices.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				claimant: { type: "string" },
+				claimant_type: { type: "string" },
+				receipt_date: { type: "string" },
+				service_month: { type: "string", description: "YYYY-MM. Defaults to the receipt month." },
+				benefit_type: { type: "string" },
+				claim_type: { type: "string" },
+				location: { type: "string" },
+				amount: { type: "number" },
+				remarks: { type: "string" },
+				confirmed: { type: "boolean" },
+				file_name: { type: "string" },
+				file_base64: { type: "string" },
+			},
+			required: ["claimant", "receipt_date", "benefit_type", "claim_type", "amount"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "hkhrc_get_page",
+		description: "Read one Meyer HR Connect page under /hkhrc. Signs in when the site shows the login page. Returns status, title, and a short text excerpt. Read-only.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				path: { type: "string", description: "Site path beginning with /hkhrc. Example: /hkhrc/" },
+			},
+			required: ["path"],
+			additionalProperties: false,
+		},
+	},
 ];
 
 async function callTool(name, args, env) {
@@ -281,6 +379,12 @@ async function callTool(name, args, env) {
 			};
 		});
 	}
+	if (name === "hkhrc_login") return hkhrcLogin(env);
+	if (name === "hkhrc_get_page") return hkhrcGetPage(env, input.path);
+	if (name === "hkhrc_clock_day") return hkhrcClockDay(env, input);
+	if (name === "hkhrc_revise_time") return hkhrcReviseTime(env, input);
+	if (name === "hkhrc_claim_choices") return hkhrcClaimChoices(env, input);
+	if (name === "hkhrc_medical_claim") return hkhrcMedicalClaim(env, input);
 	throw new Error("Unknown tool.");
 }
 
@@ -351,7 +455,7 @@ export async function handleMcp(request, env) {
 				protocolVersion: version,
 				capabilities: { tools: { listChanged: false } },
 				serverInfo: { name: "myvault-os", version: "1.0.0" },
-				instructions: "This server reads and updates MyVault Monthly Tasks in the shared GitHub vault. Use list_monthly_tasks before changing a task. complete_monthly_task requires completed_at at the Hong Kong time the user stated. A result with saved true means GitHub accepted the update.",
+				instructions: "This server reads and updates MyVault Monthly Tasks in the shared GitHub vault. Use list_monthly_tasks before changing a task. complete_monthly_task requires completed_at at the Hong Kong time the user stated. A result with saved true means GitHub accepted the update. HR tools do only two jobs: revise a final in or out time on TMS Adjust Daily Record, and submit an EBC medical claim. Read the photo in the chat, show the user the date and time or the claim, and call the write tool with confirmed true only after the user confirms. For attendance, in is final slot FT1 and out is final slot FT6. Convert clock photos to PDF; the tool stores them as EmployeeNo_yyyymmdd_IN.pdf and EmployeeNo_yyyymmdd_OUT.pdf. Send both in files. Do not use these tools for payslips, tax forms, company documents, or leave.",
 			}, version);
 		}
 		if (body.method === "ping") return rpcResult(body.id, {}, version);
