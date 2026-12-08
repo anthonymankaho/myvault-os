@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Evidence-led inventory of AI-enabled systems and workflows.">
+  <title>AI Applied Report | MyVault OS</title>
+  <style>
+    :root{color-scheme:light;--ink:#17212b;--muted:#596575;--line:#dce2e9;--bg:#f4f6f9;--card:#fff;--navy:#14284b;--blue:#2e6db4;--gold:#b7791f;--soft:#eaf0f8}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Segoe UI","Microsoft JhengHei",Arial,sans-serif}
+    a{color:#0b5cad}a:focus-visible,input:focus-visible,select:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #0b5cad;outline-offset:2px}
+    .top{background:var(--navy);padding:12px max(18px,calc((100% - 1440px)/2));display:flex;justify-content:space-between;align-items:center;gap:14px}
+    .top a{color:#fff;text-decoration:none}.brand{font-weight:700;letter-spacing:.02em}.back{border:1px solid #9eb3d1;border-radius:6px;padding:6px 10px;font-size:13px}
+    header{background:linear-gradient(120deg,#14284b,#2e4f86);color:#fff;padding:28px max(18px,calc((100% - 1440px)/2)) 26px}
+    h1{font-size:30px;line-height:1.2;margin:0}.zh{display:block;color:#dce6f5;font-size:19px;margin-top:5px;font-weight:500}
+    .sub{margin:12px 0 0;color:#e1e9f4}.wrap{max-width:1440px;margin:auto;padding:18px}
+    .draft{background:#fff4d6;border:1px solid #e7c46a;border-left:4px solid var(--gold);border-radius:7px;padding:12px 14px;margin-bottom:16px}
+    .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}
+    .card,section{background:var(--card);border:1px solid var(--line);border-radius:9px}.card{padding:14px;border-top:4px solid var(--blue)}
+    .label{font-size:12px;color:var(--muted)}.value{font-size:23px;font-weight:700;color:var(--navy);margin-top:3px}
+    section{padding:18px;margin-top:16px}h2{font-size:19px;color:var(--navy);margin:0 0 10px}
+    .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:10px 0 12px}
+    label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+    input,select{font:inherit;font-size:14px;padding:8px 10px;border:1px solid #97a3b3;border-radius:6px;background:#fff;color:var(--ink);min-width:220px}
+    .count{font-size:13px;color:var(--muted);margin:0 0 8px}
+    .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:7px;max-height:720px}
+    table{border-collapse:collapse;width:100%;min-width:1000px;background:#fff}
+    th{position:sticky;top:0;background:#e8edf4;color:var(--navy);text-align:left;padding:9px 10px;font-size:12px;white-space:nowrap;z-index:1}
+    td{padding:10px;border-top:1px solid #e9edf2;vertical-align:top;font-size:13px}
+    tbody tr:nth-child(even){background:#f7f9fc}.name{font-weight:700;color:var(--navy)}.scope{font-size:12px;color:var(--muted);margin-top:3px}
+    .badge{display:inline-block;background:var(--soft);color:#24466f;border:1px solid #ccd9e8;border-radius:999px;padding:2px 8px;font-size:11px;white-space:nowrap}
+    .state{font-size:12px;color:#39424e}.control{color:#354052}
+    details{margin-top:7px;font-size:12px;color:var(--muted)}summary{cursor:pointer;color:#315b89}
+    .note{font-size:13px;color:#384453}.note p{margin:7px 0}.notice{border-left:3px solid var(--gold);padding-left:10px}
+    footer{color:var(--muted);font-size:12px;text-align:center;padding:22px 10px}
+    @media(max-width:700px){.cards{grid-template-columns:1fr}.top{align-items:flex-start}.back{font-size:12px}h1{font-size:25px}.wrap{padding:12px}section{padding:13px}}
+    @media print{.top,.controls{display:none}.wrap{max-width:none;padding:0}.table-wrap{max-height:none;overflow:visible}thead{display:table-header-group}tr{break-inside:avoid}section{break-inside:avoid}}
+  </style>
+</head>
+<body>
+  <nav class="top" aria-label="MyVault navigation">
+    <a class="brand" href="../#reports">MyVault OS</a>
+    <a class="back" href="../#reports">Back to Report 報告</a>
+  </nav>
+  <header>
+    <h1>AI Applied Report <span class="zh" lang="zh-Hant">AI 應用報告</span></h1>
+    <p class="sub">Draft for review · Evidence reviewed 8 Dec 2026<br><span lang="zh-Hant">審閱草稿 · 證據檢視日期：2026 年 12 月 8 日</span></p>
+  </header>
+  <main class="wrap">
+    <div class="draft"><strong>Scope and evidence 範圍及證據</strong><br>
+      The Copilot draft listed 19 systems and workflows. GitHub repository names were checked against the connected account on 8 Dec 2026. Live URLs were carried forward from the draft and were not rechecked. Repository presence does not confirm current operation, accounting accuracy or completion.<br>
+      <span lang="zh-Hant">Copilot 草稿列出 19 個系統及工作流程。已於 2026 年 12 月 8 日核對連線 GitHub 帳戶中的儲存庫名稱。網站網址沿用草稿，沒有重新檢查。儲存庫存在並不代表系統目前可運作、會計資料準確或工作已完成。</span>
+    </div>
+    <div class="cards" aria-label="Report summary 摘要">
+      <div class="card"><div class="label">Listed systems and workflows 已列系統及流程</div><div class="value" id="listed-count">20</div></div>
+      <div class="card"><div class="label">Unique GitHub repositories found 已找到不同儲存庫</div><div class="value">15</div></div>
+      <div class="card"><div class="label">Meyer audit scope completed Meyer 稽核範圍</div><div class="value">100%</div><div class="label">One file-version comparison only 僅指一項檔案版本比較</div></div>
+    </div>
+    <section aria-labelledby="workflows-title">
+      <h2 id="workflows-title">Applied systems and workflows <span lang="zh-Hant">AI 應用系統及流程</span></h2>
+      <div class="controls">
+        <label>Search 搜尋<input id="search" type="search" placeholder="Search systems, tasks or controls"></label>
+        <label>Area 範疇<select id="category"><option value="">All areas 所有範疇</option></select></label>
+      </div>
+      <p class="count" id="result-count" aria-live="polite"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>System / scope<br>系統／範圍</th><th>AI-enabled workflow<br>AI 工作流程</th><th>Evidence status<br>證據狀態</th><th>Review control<br>覆核控制</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section aria-labelledby="meyer-title">
+      <h2 id="meyer-title">Meyer file-version audit <span lang="zh-Hant">Meyer 檔案版本稽核</span></h2>
+      <div class="note">
+        <p>Completed 7 Dec 2026. Of 7,604 same-path and same-size Desktop/OneDrive candidates, 7,600 had matching SHA-256 hashes. Four legacy .xls workbooks differed. Three had no cell, formula or basic sheet-structure differences. One MCL 2021 management account had six external-link formula-path differences with equal cached values. The timestamps tied, so the audit did not select a newer copy.</p>
+        <p lang="zh-Hant">於 2026 年 12 月 7 日完成。Desktop 與 OneDrive 中 7,604 個相同路徑及大小的候選檔案，有 7,600 個 SHA-256 雜湊相同。四份舊版 .xls 工作簿內容不同，其中三份的儲存格、公式及基本工作表結構一致。一份 MCL 2021 管理賬有六個外部連結公式路徑不同，但快取值相同。修改時間相同，因此稽核沒有判定哪份較新。</p>
+        <p class="notice">The audit did not modify accounting workbooks. The 100% completion value applies only to this defined comparison. It does not rate any accounting system.<br><span lang="zh-Hant">稽核沒有修改會計工作簿。100% 完成度只適用於上述比較範圍，不代表任何會計系統的完成度。</span></p>
+      </div>
+    </section>
+    <section aria-labelledby="limits-title">
+      <h2 id="limits-title">Evidence and publication notes <span lang="zh-Hant">證據及發布說明</span></h2>
+      <div class="note">
+        <p>The Copilot draft's 80–90% progress estimates were cleared because no owner-confirmed completion measure was provided. Existing system rows show repository or listed-URL evidence only. Runtime behavior, report totals, legal content and accounting outputs were not re-tested in this review.</p>
+        <p lang="zh-Hant">Copilot 草稿的 80% 至 90% 完成度估算已清除，因為沒有負責人確認的完成度量度。現有系統項目只反映儲存庫或草稿所列網址證據。本次沒有重新測試系統運作、報表總額、法律內容或會計輸出。</p>
+        <p class="notice">This public Draft includes named company and system scopes. The report owner has not confirmed the content or progress measures for a final release.<br><span lang="zh-Hant">本公開草稿包含公司及系統範圍名稱。報告負責人尚未確認正式版本的內容或進度量度。</span></p>
+      </div>
+    </section>
+    <footer>Sources: Copilot workbook, GitHub repository listing, 7 Dec 2026 session record and Desktop Meyer audit summary. · 資料來源：Copilot 工作簿、GitHub 儲存庫清單、2026 年 12 月 7 日工作階段紀錄及 Desktop Meyer 稽核摘要。</footer>
+  </main>
+  <script type="application/json" id="report-data">[{"item":1,"name":"MyVault OS","scope":"Personal / Finance workspace","objective":"Centralize projects, skills, documents, chats, reports, monthly tasks and accounting-system access","previous":"Use separate files, applications and links","workflow":"Use a GitHub-backed personal operating system with dashboard, report register, monthly tasks and accounting-system navigation","progress":"Not measured","status":"Repository + site URL listed; live status unverified","control":"AI outputs and final accounting decisions remain subject to human review","category":"Personal workspace"},{"item":2,"name":"MyVault OS Accounting Portal","scope":"Multiple entities","objective":"Provide centralized access to entity accounting systems","previous":"Open each company system separately","workflow":"Use the Accounting section as the central system launcher and access point","progress":"Not measured","status":"Repository + site URL listed; live status unverified","control":"Repository permissions and access controls apply","category":"Personal workspace"},{"item":3,"name":"MOMO and Qwen Assistants","scope":"Personal workspace","objective":"Provide AI assistance for monthly tasks and vault-related questions","previous":"Use separate AI tools and manually transfer context","workflow":"Use Ask MOMO and Ask Qwen from the MyVault OS interface with controlled proposals and user approval","progress":"Not measured","status":"Repository + site URL listed; live status unverified","control":"Apply and save actions remain under user control","category":"Personal workspace"},{"item":4,"name":"Connected Thinking / Constellation","scope":"Personal knowledge management","objective":"Connect records and support visual navigation","previous":"Maintain relationships across separate notes","workflow":"Use the constellation modules to display projects, skills, reports, tasks and systems as connected records","progress":"Not measured","status":"Repository + site URL listed; live status unverified","control":"Relationship quality depends on maintained metadata","category":"Personal workspace"},{"item":5,"name":"Monthly Task Workspace","scope":"Recurring finance and personal tasks","objective":"Track recurring work, completion and rollover","previous":"Track recurring tasks manually","workflow":"Use monthly-task views, Excel import, completion tracking and rollover features","progress":"Not measured","status":"Repository + site URL listed; live status unverified","control":"Imported tasks and completion statuses require review","category":"Personal workspace"},{"item":6,"name":"HK Finance Skills","scope":"Hong Kong finance and accounting","objective":"Provide reusable AI guidance for HKFRS/HKAS, IFRS/IAS, tax and internal audit work","previous":"Search guidance and recreate prompts for each task","workflow":"Use a centralized skills repository as reusable AI context","progress":"Not measured","status":"Repository listed; runtime unverified","control":"Professional judgment and authoritative-source verification remain required","category":"Knowledge and learning"},{"item":7,"name":"Global Purchase Report","scope":"Group purchase reporting","objective":"Transform purchase data and generate recurring management analysis","previous":"Prepare and consolidate purchase reports manually","workflow":"Use automated processing and an HTML reporting workflow to generate repeatable purchase analysis","progress":"Not measured","status":"Repository listed; runtime unverified","control":"Source completeness, mappings and totals require reconciliation","category":"Finance reporting"},{"item":8,"name":"MTC Performance Report","scope":"MTC","objective":"Generate and review recurring sales performance reporting","previous":"Prepare sales analysis and report presentation manually","workflow":"Use an HTML reporting application to present sales KPIs, trends and supporting detail","progress":"Not measured","status":"Repository listed; runtime unverified","control":"Figures must reconcile to approved source data","category":"Finance reporting"},{"item":9,"name":"Global AR Ageing Report","scope":"Group entities","objective":"Prepare consolidated third-party AR ageing information","previous":"Consolidate entity ageing files manually","workflow":"Use a workflow-gated HTML report for group AR ageing presentation","progress":"Not measured","status":"Repository listed; runtime unverified","control":"Entity totals, ageing buckets and intercompany exclusions require reconciliation","category":"Finance reporting"},{"item":10,"name":"MPL Accounting System","scope":"MPL","objective":"Provide an accounting and reporting portal for MPL","previous":"Maintain schedules and supporting reports across separate files","workflow":"Use an HTML-based accounting portal with centralized modules","progress":"Not measured","status":"Repository listed; runtime unverified","control":"Accounting entries and published reports require approval","category":"Accounting systems"},{"item":11,"name":"EIC Accounting System","scope":"EIC","objective":"Support investment accounting, journals and reporting","previous":"Prepare investment records and accounting outputs across separate worksheets","workflow":"Use a dedicated HTML accounting system to centralize processing and reporting","progress":"Not measured","status":"Repository listed; runtime unverified","control":"Complex instruments, FX and valuation require accountant review","category":"Accounting systems"},{"item":12,"name":"GPL Investment Statement Processing","scope":"GPL","objective":"Process UBS investment statements and support GL preparation","previous":"Extract transactions and prepare accounting entries manually","workflow":"Use a dedicated system to structure statement data and support journal calculation","progress":"Not measured","status":"Repository listed; runtime unverified","control":"FX gains/losses and complex products require reconciliation","category":"Accounting systems"},{"item":13,"name":"RMB/CNH Exchange Rate Report Automation","scope":"Finance reporting","objective":"Automate recurring RMB/CNH exchange-rate reporting","previous":"Run legacy RPA and manually manage report steps","workflow":"Use a reusable automation workflow for retrieval, transformation and report generation","progress":"Not measured","status":"Repository listed; runtime unverified","control":"External source availability and rate-date controls must be monitored","category":"Finance reporting"},{"item":14,"name":"Weekly Exchange Rate Report Automation","scope":"Finance reporting","objective":"Rebuild the weekly exchange-rate workflow","previous":"Depend on a legacy RPA workflow","workflow":"Use PowerShell-based retrieval and Excel dashboard generation","progress":"Not measured","status":"Repository listed; runtime unverified","control":"Reporting date and output totals require validation","category":"Finance reporting"},{"item":15,"name":"Excel Qwen Copilot Add-in","scope":"Personal / Excel users","objective":"Provide AI assistance inside Excel","previous":"Copy workbook context into external AI chats","workflow":"Use an Excel web add-in to access supported AI assistance from Excel","progress":"Not measured","status":"Repository listed; runtime unverified","control":"Non-profit/personal use; sensitive data and AI responses require review","category":"Personal workspace"},{"item":16,"name":"Auditor Portal","scope":"Audit support","objective":"Provide controlled auditor access to selected accounting systems","previous":"Share and navigate audit support links manually","workflow":"Use a dedicated portal for controlled, read-oriented system access","progress":"Not measured","status":"Repository + site URL listed; live status unverified","control":"Evidence completeness, access control and approval must be maintained","category":"Audit and learning"},{"item":17,"name":"Hong Kong Tax Study Hub","scope":"Learning / HK tax","objective":"Provide structured Hong Kong tax learning and reference support","previous":"Study from separate notes and source materials","workflow":"Use an interactive HTML study hub for tax topics and worked illustrations","progress":"Not measured","status":"Repository listed; runtime unverified","control":"Current law and ACCA examination basis must be distinguished","category":"Knowledge and learning"},{"item":18,"name":"IDEAL Accounting System","scope":"IDEAL","objective":"Provide accounting, document, investment and DN/CN/receipt modules in a dedicated company system","previous":"Maintain accounting information and supporting records across separate files","workflow":"Use the IDEAL HTML system and its accounting, documents, investment and DN/CN/receipt modules","progress":"Not measured","status":"Repository + site URL listed; live status unverified","control":"Entries, reconciliations and final reports require human review","category":"Accounting systems"},{"item":19,"name":"MCL Accounting System","scope":"MCL","objective":"Provide accounting, document, investment and DN/CN/receipt modules in a dedicated company system","previous":"Maintain accounting information and supporting records across separate files","workflow":"Use the MCL HTML system and its accounting, documents, investment and DN/CN/receipt modules","progress":"Not measured","status":"Repository + site URL listed; live status unverified","control":"Entries, reconciliations and final reports require human review","category":"Accounting systems"},{"item":20,"name":"Meyer File Version Audit","scope":"Meyer / Desktop, OneDrive and GitHub","objective":"Identify exact duplicates and workbook differences before selecting a retained version","previous":"Select a keeper by filename, folder and modification timestamp","workflow":"Hash Desktop and OneDrive candidates, check GitHub repository status, then compare workbook sheets, values, formulas, visibility and used ranges; preserve tied versions","progress":"100% of scoped audit","status":"Audit complete (7 Dec 2026)","control":"7,600 exact file matches; four legacy .xls pairs differed. Three were cell/formula-identical. One management account had six external-link formula-path differences with equal cached values. Tied timestamps did not identify a newer copy.","category":"Records audit"}]</script>
+  <script>
+    const data = JSON.parse(document.getElementById('report-data').textContent);
+    const rows = document.getElementById('rows');
+    const category = document.getElementById('category');
+    const search = document.getElementById('search');
+    const count = document.getElementById('result-count');
+    const makeCell = (text, className) => { const cell=document.createElement('td'); cell.className=className||''; cell.textContent=text||''; return cell; };
+    [...new Set(data.map(item=>item.category))].sort().forEach(value=>{const option=document.createElement('option');option.value=value;option.textContent=value;category.append(option);});
+    function render(){
+      const query=search.value.trim().toLowerCase();
+      const selected=category.value;
+      const items=data.filter(item=>(!selected||item.category===selected)&&(!query||JSON.stringify(item).toLowerCase().includes(query)));
+      rows.replaceChildren();
+      items.forEach(item=>{
+        const tr=document.createElement('tr');
+        const first=document.createElement('td');
+        const name=document.createElement('div');name.className='name';name.textContent=item.name;first.append(name);
+        const scope=document.createElement('div');scope.className='scope';scope.textContent=item.scope;first.append(scope);
+        const badge=document.createElement('span');badge.className='badge';badge.textContent=item.category;first.append(badge);
+        const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Purpose and earlier workflow';details.append(summary);
+        const purpose=document.createElement('p');purpose.textContent='Purpose: '+item.objective;details.append(purpose);
+        const previous=document.createElement('p');previous.textContent='Earlier workflow: '+item.previous;details.append(previous);first.append(details);
+        tr.append(first,makeCell(item.workflow,''),makeCell(item.status+' · '+item.progress,'state'),makeCell(item.control,'control'));rows.append(tr);
+      });
+      count.textContent=items.length+' of '+data.length+' systems and workflows · '+items.length+' 項，共 '+data.length+' 項';
+    }
+    search.addEventListener('input',render);category.addEventListener('change',render);render();
+  </script>
+</body>
+</html>
