@@ -37,7 +37,8 @@ Game State is the single source of truth; the UI only renders it and calls engin
 | `ws-battle.mjs` | Turn-based tactical battle: tactics, terrain, supply, morale, wall, weather, duels; calculated outcome + controlled randomness |
 | `ws-hexbattle.mjs` | **Hex war-chess (戰棋) battlefield layer** (RTK6-style, original): hex grid + terrain tiles, per-type unit tokens with move points / range / ZOC, fort (city wall) breach & occupation, commander duels, supply/morale ticks; aggregates synced back to the strategic battle |
 | `ws-ai.mjs` | Score-based AI: candidate → evaluate → score → strategic modifier → risk → execute |
-| `ws-diplomacy.mjs` | gift/alliance/nap/trade/threaten/persuade/coalition/break/aid/surrender |
+| `ws-diplomacy.mjs` | gift/alliance/nap/trade/threaten/persuade/coalition/break/aid/surrender; affinity-gated (alliance needs 好感>80) |
+| `ws-court.mjs` | **Court system (v2)**: Zhou ranks 爵位 (ruler-only bonus 王+10/公+7/伯+5/侯+3), 10-grade court offices 官階 (holder bonus +1…+10, slots, fees), affinity tiers 好感度 (同盟>80/普通>50/險惡>30/敵對>10/≤10戰爭), 天子令 (公敵/封爵/收稅, Zhou-player-only with cooldowns), `refreshStats` recomputes effective stats from `baseStats` (cap 100) |
 | `ws-events.mjs` | Scripted historical chains + random events; effect interpreter |
 | `ws-save.mjs` | Full-state serialize/validate/deserialize; 3 slots + autosave; export/import JSON |
 | `ws-ui.mjs` + `warring-states.html` | SVG strategic map over an **original antique geographic base map** (coast/Bohai/Yellow/East seas; 河水/江水/淮水/濟水/渭水/汾水/漢水; 雲夢澤/洞庭/彭蠡澤/具區; 太行/秦嶺/泰山/華山/巫山/燕山), panels, dialogs, battle screen, save/load, help |
@@ -50,6 +51,17 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - **Troop types (兵種)** with attack/defense/cost/terrain: 步兵 1.0/1.0, 騎兵 1.3/0.8 (plain↑), 弩兵 1.15/1.15 (pass↑), 車兵 1.25/0.9 (Spring-Autumn plain↑), 水軍 1.0/1.05 (river↑), 銳士 1.35/1.25 (elite, costly). **State-specific special troops (特殊兵種, user-specified ratings)**: 周「近」9 (royal guards), 秦「胡」6 (Hu cavalry) +「射」7 (archers, range 2), 趙「胡」6, 韓/魏/齊「戈」5 (halberdiers), 楚「卒」6 (Chu levy). Each is recruitable only by its listed states and appears in that state's starting composition. Composition is conserved through recruitment, marches, merges and battle losses; battle damage is weighted by each side's composition and terrain.
 - **Battle** is calculated, not pure RNG: troop size × commander leadership × morale × training × tactic × terrain × supply × wall × weather × troop-type × ±15% jitter. Player-involved battles open a **hex war-chess battlefield** (`ws-hexbattle.mjs`): units split by troop type, hex move points / range (crossbow 2) / ZOC, terrain tiles, fort breach then occupation = capture, duels, supply/morale ticks; a 快速結算 button auto-resolves. AI-vs-AI auto-resolves. Duels, wall breach, starvation and routs modelled.
 - **Victory**: own every active city (unification). **Defeat**: lose all cities.
+
+## Court upgrade (v2, 2026-12-16)
+
+- **Officer stats +10**: every historical officer's five stats raised by 10 at the data level, capped at 100.
+- **No commander gate**: any active officer may lead an army (the old 統率>40 filter is removed).
+- **好感度 Affinity**: relations display as 0–100 affinity (`(value+100)/2`); tiers 同盟>80・普通>50・險惡>30・敵對>10・≤10戰爭. Alliance requires >80; war flag on at ≤10, off above 20 (hysteresis).
+- **爵位 Ranks**: per-state rank, bonus applies to the **ruler only**. Initial historical ranks: 周/楚/吳/越=王 (楚吳越 self-styled), 宋=公, 秦/鄭=伯, others=侯. Bonus follows the throne on succession.
+- **官階 Offices**: 相國(楚稱令尹)+10・上將軍+9・上卿+8・亞卿+7・卿+6・五大夫+5・上大夫+4・中大夫+3・下大夫+2・郎中+1. Limited top slots (1/1/2/2/3/4), appointment fee 100–500金 from the capital; ruler cannot hold an office; historical seeding per scenario; AI auto-appoints. Effective stats always recomputed from `baseStats` so dismissal restores exact values.
+- **天子令** (playing 周 only): 公敵 (all states turn hostile/war with the target, cooldown 12), 封爵 (target rank +1 step, its affinity toward 周 +20, cooldown 6), 收稅 (states with affinity>30 pay 10% of capital gold; refusers at 11–30 lose 5 affinity, cooldown 12).
+- **Map**: real-terrain base map upgraded (Liaodong/Shandong peninsulas, Bohai bay, regional terrain tinting) and per-city territory spheres at 22% opacity + dashed hull border — 勢力範圍 clearly visible.
+- **Saves**: `GAME_VERSION` 1→2; v1 saves are rejected by validation (start a new game or import a v2 export).
 
 ## Historical sources & provenance
 
@@ -77,7 +89,7 @@ Game tests cover: adjacency symmetry, ID uniqueness, scenario/officer era validi
 
 - `app.js renderGames()` adds a second cover + `#ws-play-area` iframe; `setWarringStatesFullscreen` + `myvault-warring-states` postMessage fullscreen.
 - Constellation node `games:warring-states`.
-- Cache busters bumped `study-1 → ws-1` (index.html app.js/styles.css); game shell loads `ws-ui.mjs?v=ws-1`.
+- Cache busters bumped `study-1 → ws-1` (index.html app.js/styles.css); game shell loads `ws-ui.mjs?v=ws-2` (court upgrade).
 - `styles.css` `.ws-art/.ws-seal/.ws-rivers` cover art.
 
 ## Roadmap / known limits (Phase 6 polish)
