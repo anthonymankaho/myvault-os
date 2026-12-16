@@ -177,3 +177,39 @@ test("historical office seeding present at game start", () => {
   assert.equal(s.officers.lianpo.office, "generalissimo");
   assert.equal(s.officers.chunshenjun.office, "chancellor");
 });
+
+// ---- Task 4: diplomacy affinity gates ----
+import { diplomacy } from "../games/ws-engine.mjs";
+
+test("alliance requires affinity >80 (value >60)", () => {
+  const s = mk();
+  const envoy = officersOf(s, "qin").find((o) => o.id !== s.states.qin.ruler && !o.acted);
+  s.states.qin.relations.wei.value = 60; // affinity 80
+  const r1 = diplomacy(s, "alliance", "qin", "wei", envoy.id);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.success, false);
+  assert.ok(r1.reason === undefined); // finish(false) path, gate message in log
+  s.states.qin.relations.wei.value = 61; // affinity 81
+  const envoy2 = officersOf(s, "qin").find((o) => o.id !== s.states.qin.ruler && !o.acted);
+  const r2 = diplomacy(s, "alliance", "qin", "wei", envoy2.id);
+  assert.equal(r2.ok, true); // attempted, not gate-rejected
+});
+
+test("war flag: on at affinity<=10, off above 20 (hysteresis)", () => {
+  const s = mk();
+  const rel = s.states.qin.relations.wei;
+  rel.value = -45; rel.war = false;
+  const envoy = officersOf(s, "qin").find((o) => o.id !== s.states.qin.ruler && !o.acted);
+  diplomacy(s, "breakAlliance", "qin", "wei", envoy.id); // -40 → -85, affinity 8
+  assert.equal(rel.war, true);
+  for (const c of citiesOf(s, "qin")) c.gold = 9000;
+  const envoy2 = officersOf(s, "qin").find((o) => o.id !== s.states.qin.ruler && !o.acted);
+  diplomacy(s, "gift", "qin", "wei", envoy2.id, { amount: 2000 }); // +80 → -5, affinity 48
+  assert.equal(rel.war, false);
+});
+
+test("initial war only at affinity<=10: qin:zhao=-80 wars, qin:han=-60 does not", () => {
+  const s = mk();
+  assert.equal(s.states.qin.relations.zhao.war, true);
+  assert.equal(s.states.qin.relations.han.war, false);
+});

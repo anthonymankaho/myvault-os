@@ -4,10 +4,11 @@
 
 import { clamp, round, chance } from "./ws-util.mjs";
 import { traitMult, log, citiesOf, officersOf, stateTotals } from "./ws-engine.mjs";
+import { affinityOf } from "./ws-court.mjs";
 
 export const DIPLOMACY_ACTIONS = {
   gift: { name: "贈禮", en: "Gift", desc: "贈金改善關係。" },
-  alliance: { name: "同盟", en: "Alliance", desc: "締結同盟（須關係良好）。" },
+  alliance: { name: "同盟", en: "Alliance", desc: "締結同盟（須好感度>80）。" },
   nap: { name: "互不侵犯", en: "Non-Aggression", desc: "約定互不攻伐。" },
   trade: { name: "通商", en: "Trade", desc: "開通商路，雙方得利。" },
   threaten: { name: "威脅", en: "Threaten", desc: "以武力脅迫，索取貢賦。" },
@@ -38,8 +39,9 @@ function adjustRelation(state, a, b, delta) {
   const r = relation(state, a, b);
   if (!r) return;
   r.value = clamp(r.value + delta, -100, 100);
-  if (r.value <= -60) r.war = true;
-  if (r.value > -20) r.war = false;
+  // Affinity tiers: war at affinity ≤10 (value ≤-80); peace restores above 20.
+  if (affinityOf(r) <= 10) r.war = true;
+  if (affinityOf(r) > 20) r.war = false;
 }
 
 export function proposeDiplomacy(state, action, fromKey, toKey, officerId, options = {}) {
@@ -96,7 +98,7 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
     }
     case "alliance": {
       if (r.alliance) return finish(false, "已同盟。");
-      if (r.value < 25) return finish(false, "關係未足（須≥25），先贈禮遊說。");
+      if (affinityOf(r) <= 80) return finish(false, "好感度未足（須>80），先贈禮遊說。");
       const coalitionBonus = officer.traits.includes("合縱") ? 1.3 : 1;
       const prob = clamp(0.45 + r.value / 120 + cha / 250 - (ratio < 0.6 ? 0.2 : 0), 0.1, 0.95) * dipMult * coalitionBonus;
       if (chance(state, prob)) { r.alliance = true; r.nap = true; r.war = false; adjustRelation(state, fromKey, toKey, 20); return finish(true, "締結同盟！"); }

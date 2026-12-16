@@ -50,7 +50,7 @@ export function createGame(scenarioId, playerState, difficulty = "normal", seed 
     for (const other of scenario.states) {
       if (other === key) continue;
       const value = scenario.relations[`${key}:${other}`] ?? scenario.relations[`${other}:${key}`] ?? 0;
-      relations[other] = { value: clamp(value, -100, 100), alliance: false, nap: false, trade: false, war: value <= -60 };
+      relations[other] = { value: clamp(value, -100, 100), alliance: false, nap: false, trade: false, war: value <= -80 };
     }
     state.states[key] = {
       key, name: meta.name, color: meta.color, alive: true,
