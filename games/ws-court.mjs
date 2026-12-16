@@ -207,10 +207,10 @@ export function zhouCommand(state, cmd, targetKey) {
 // ---------------------------------------------------------------------------
 // Command capacity (領兵上限): how many troops an officer may lead.
 // Rulers by rank (王20,000 → 侯12,000); office holders by grade (相國10,000 →
-// 郎中2,000); plain officers 5,000. An army's total cap = sum of its officers'.
+// 郎中2,000); plain officers 1,000. An army's total cap = sum of its officers'.
 // ---------------------------------------------------------------------------
 export const RANK_CAP = { wang: 20000, gong: 16000, bo: 14000, hou: 12000 };
-export const DEFAULT_CAP = 5000;
+export const DEFAULT_CAP = 1000;
 const OFFICE_CAP = {
   chancellor: 10000, generalissimo: 9000, shangqing: 8000, yaqing: 7000,
   qing: 6000, wudafu: 5000, shangdafu: 4000, zhongdafu: 3000, xiadafu: 2500, langzhong: 2000,

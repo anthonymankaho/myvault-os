@@ -744,7 +744,7 @@ function openMilitary(cityId, mode = "attack") {
     <div class="field"><label>主帥 Commander</label><select id="mil-cmd">${officers.map((o) => `<option value="${o.id}" ${o.id === commander ? "selected" : ""}>${esc(o.name)}（統${o.stats.lead} 武${o.stats.war} 智${o.stats.int}）</option>`).join("")}</select></div>
     <div class="field"><label>目標 Target</label><select id="mil-target">${(kind === "attack" ? enemyTargets : ownTargets).map((n) => `<option value="${n.id}" ${n.id === target ? "selected" : ""}>${esc(n.name)}（${stateName(n.state)}・${fmt(n.troops)}兵・防${n.defense}）</option>`).join("") || '<option value="">無相鄰目標</option>'}</select></div>
     <div class="field"><label>兵力 Troops（城內${fmt(c.troops)}，須留500守城；領兵上限${fmt(commandCap(s, commander))}）：<b id="mil-troops-val">${fmt(troops)}</b></label><input type="range" id="mil-troops" min="1000" max="${Math.max(1000, Math.min(c.troops - 500, commandCap(s, commander)))}" step="500" value="${Math.min(troops, commandCap(s, commander))}"></div>
-    <div class="hint">領兵上限：爵位 王20,000／公16,000／伯14,000／侯12,000；官位 相國10,000→郎中2,000；無爵無官5,000。全軍上限＝各將之和（可於出陣時加副將）。</div>
+    <div class="hint">領兵上限：爵位 王20,000／公16,000／伯14,000／侯12,000；官位 相國10,000→郎中2,000；無爵無官1,000。全軍上限＝各將之和（可於出陣時加副將）。</div>
     <div class="field"><label>攜糧 Food（城內${fmt(c.food)}）：<b id="mil-food-val">${fmt(food)}</b></label><input type="range" id="mil-food" min="0" max="${c.food}" step="500" value="${Math.min(food, c.food)}"></div>
     <div class="hint">行軍一回合抵達。攻軍抵達後進入戰鬥；糧盡則士氣潰散減員。</div>
     <div id="mil-result"></div>`;
@@ -1038,7 +1038,7 @@ function openHelp() {
       <b style="color:var(--bronze2)">官階</b>：相國(令尹)／上將軍／上卿／亞卿／卿／五大夫／上大夫／中大夫／下大夫／郎中，全能力+10至+1。於武將頁任官（付金、有名額），君主不任官。AI 亦自動任官。<br>
       <b style="color:var(--bronze2)">天子令</b>：扮演周時可用——公敵（天下共討）、封爵（爵升一級+好感20）、收稅（徵貢諸侯）。各有冷卻。<br>
       <b style="color:var(--bronze2)">稱帝</b>：非周君主爵至王可稱帝，獲同三天子令；諸侯擇臣服（歲貢+好感20）或奉周室討伐（好感歸零開戰，周室必討）；玩家勢力有臣服/討伐選擇卡；戰後可送禮賜爵修好。AI 強王亦可能稱帝。<br>
-      <b style="color:var(--bronze2)">領軍</b>：任何武將皆可為主帥（無統率門檻）。<b>領兵上限</b>：爵位 王20,000／公16,000／伯14,000／侯12,000；官位 相國10,000→郎中2,000；無爵無官5,000；全軍上限＝各將之和。<br>
+      <b style="color:var(--bronze2)">領軍</b>：任何武將皆可為主帥（無統率門檻）。<b>領兵上限</b>：爵位 王20,000／公16,000／伯14,000／侯12,000；官位 相國10,000→郎中2,000；無爵無官1,000；全軍上限＝各將之和。<br>
       <b style="color:var(--bronze2)">戰棋升級</b>：部隊以<b>武將為單位</b>（多餘武將任副將，副將能力¼计入、特技共享）；開戰前<b>軍議</b>佈陣＋方針（突擊/穩守/計略）；<b>單挑</b>為互動小遊戲（猛攻剋佯攻、佯攻剋固守、固守剋猛攻；HP歸零部隊潰滅）；林／山地可<b>埋伏</b>（首擊×1.3）；相鄰友軍夾擊觸發<b>連攜</b>（每鄰+15%，上限2）。<br>
       <b style="color:var(--bronze2)">經濟</b>：人口／金／糧規模×10（兵力不變），徵兵上限＝人口×20%。<br>
       <b style="color:var(--bronze2)">計略</b>：流言／破壞／離間，智力較量。<br>

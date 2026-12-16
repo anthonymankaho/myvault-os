@@ -70,7 +70,7 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - **Council 軍議**: player battles open in a deployment phase (att cols 0–2 / def cols 10–12) with policy choice: 全軍突擊 (+8% dmg dealt) / 穩守陣腳 (−8% dmg taken) / 計略先聲 (enemy morale −8 at start).
 - **Ambush 埋伏**: hide in forest/mountain (consumes action); invisible to enemy targeting/ZOC/render; first strike reveals at ×1.3; enemy moving adjacent reveals; AI defenders ambush at 30%.
 - **Co-op attacks 連攜**: +15% damage per visible ally adjacent to the target (max 2).
-- **Command capacity 領兵上限**: ruler by rank 王20,000/公16,000/伯14,000/侯12,000; office holders 相國10,000→郎中2,000; plain officers 5,000. Army total cap = sum of its officers' caps; attack/moveArmy clamp to it.
+- **Command capacity 領兵上限**: ruler by rank 王20,000/公16,000/伯14,000/侯12,000; office holders 相國10,000→郎中2,000; plain officers 1,000. Army total cap = sum of its officers' caps; attack/moveArmy clamp to it.
 - **Economy ×10**: population/gold/food reserves, income, costs, fees, tributes and troop recruitment prices all ×10; **troops unchanged**. Recruit cap remains population×20%.
 
 ## 稱帝 Proclaim Emperor (2026-12-16)
