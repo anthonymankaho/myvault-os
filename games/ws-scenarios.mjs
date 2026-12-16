@@ -123,6 +123,8 @@ export const SCENARIOS = [
     sources: ["《左傳·定公四年》", "《史記·吳太伯世家》《伍子胥列傳》《孫子吳起列傳》", "童書業《春秋史》", "《東周列國志》（演義事件）"],
     states: ["wu", "chu", "yue", "jin", "qi", "qin", "yan", "lu", "song", "wey", "zheng", "chen", "cai", "zhou"],
     rulers: { wu: "king_helu", chu: "king_zhao_chu", yue: "king_yunchang", jin: "duke_ding_jin", qi: "duke_jing_qi", qin: "duke_ai_qin", yan: "duke_ping_yan", lu: "duke_ding_lu", song: "duke_jing_song", wey: "duke_ling_wey", zheng: "duke_xian_zheng", chen: "duke_hui_chen", cai: "cai_zhao", zhou: "king_jing_zhou" },
+    officeSeeds: { yan: { yueyi: "generalissimo" }, qi: { tiandan: "shangqing" }, zhao: { lianpo: "generalissimo" } },
+    officeSeeds: { wu: { sunwu: "generalissimo", wuzixu: "shangqing" }, chu: { nangwa: "chancellor", shenyinshu: "generalissimo" }, qi: { yanying: "chancellor", simarangju: "generalissimo" }, jin: { zhaoyang: "shangqing" } },
     ownership: { gusu: "wu", kuaiji: "yue", ying: "chu", wan: "chu", ye2: "chu", shangcai: "cai", changsha: "chu", hanzhong: "chu", shangyu: "chu", chen: "chen", xintian: "jin", jinyang: "jin", handan: "jin", anyi: "jin", pingyang: "jin", shangdang: "jin", ye: "jin", zhaoge: "jin", daliang: "jin", shangjun: "jin", yueyang: "jin", linzi: "qi", jimo: "qi", pinglu: "qi", yong: "qin", xianyang: "qin", ji: "yan", wuyang: "yan", liaodong: "yan", qufu: "lu", suiyang: "song", puyang: "wey", xinzheng: "zheng", yiyang: "zheng", xingyang: "zheng", luoyang: "zhou" },
     cityOverrides: { gusu: { troops: 30000, training: 75 }, ying: { troops: 35000, defense: 70 }, kuaiji: { troops: 12000 }, xintian: { troops: 30000 }, linzi: { population: 250000, commerce: 80 } },
     placements: [
@@ -172,6 +174,7 @@ export const SCENARIOS = [
     sources: ["《史記·商君列傳》《秦本紀》《魏世家》《田敬仲完世家》", "楊寬《戰國史》", "《東周列國志》（演義事件）"],
     states: ["qin", "wei", "qi", "chu", "yan", "han", "zhao", "song", "zhongshan", "yue", "zhou", "lu", "wey"],
     rulers: { qin: "king_xiao", wei: "king_hui_wei", qi: "king_wei_qi", chu: "king_xuan_chu", yan: "duke_wen_yan", han: "marquis_zhao_han", zhao: "marquis_cheng", song: "lord_ticheng", zhongshan: "zhongshan_jun", yue: "king_wuqiang", zhou: "king_xian_zhou", lu: "duke_kang_lu", wey: "marquis_cheng_wey" },
+    officeSeeds: { qin: { shangyang: "chancellor" }, wei: { pangjuan: "generalissimo", huishi: "shangqing" }, qi: { zouji: "chancellor", tianji: "generalissimo", sunbin: "shangqing" }, han: { shenbuhai: "chancellor" }, chu: { zhaoxixu: "chancellor" } },
     ownership: { xianyang: "qin", yueyang: "qin", yong: "qin", shangyu: "qin", anyi: "wei", shangjun: "wei", daliang: "wei", zhaoge: "wei", ye: "wei", linzi: "qi", jimo: "qi", ju: "qi", pinglu: "qi", ying: "chu", hanzhong: "chu", wan: "chu", ye2: "chu", chen: "chu", shangcai: "chu", changsha: "chu", ji: "yan", wuyang: "yan", liaodong: "yan", xinzheng: "han", yiyang: "han", xingyang: "han", shangdang: "han", handan: "zhao", jinyang: "zhao", dai: "zhao", wuan: "zhao", changping: "zhao", pingyang: "zhao", suiyang: "song", lingshou: "zhongshan", kuaiji: "yue", gusu: "yue", luoyang: "zhou", qufu: "lu", puyang: "wey" },
     cityOverrides: { xianyang: { troops: 30000 }, anyi: { troops: 40000, defense: 80 }, handan: { troops: 25000 }, linzi: { commerce: 85 } },
     placements: [
@@ -212,6 +215,7 @@ export const SCENARIOS = [
     sources: ["《史記·張儀列傳》《蘇秦列傳》《秦本紀》", "《戰國策》", "楊寬《戰國史》", "馬王堆帛書《戰國縱橫家書》（蘇秦年代）"],
     states: ["qin", "chu", "qi", "yan", "han", "zhao", "wei", "song", "zhongshan", "zhou", "lu", "wey"],
     rulers: { qin: "king_huiwen", chu: "king_huai", qi: "king_xuan_qi", yan: "king_kuai", han: "king_xuanhui", zhao: "king_wuling", wei: "king_xiang_wei", song: "king_yan_song", zhongshan: "king_cuo", zhou: "king_shenjing_zhou", lu: "duke_ping_lu", wey: "lord_ping_wey" },
+    officeSeeds: { qin: { zhangyi: "chancellor" }, wei: { gongsunyan: "shangqing", huishi: "chancellor" }, yan: { zizhi: "chancellor" }, qi: { mengchangjun: "shangqing" } },
     ownership: { xianyang: "qin", yueyang: "qin", yong: "qin", shangyu: "qin", shangjun: "qin", hanzhong: "qin", chengdu: "qin", anyi: "qin", linzi: "qi", jimo: "qi", ju: "qi", pinglu: "qi", ying: "chu", wan: "chu", ye2: "chu", chen: "chu", shangcai: "chu", changsha: "chu", gusu: "chu", kuaiji: "chu", ji: "yan", wuyang: "yan", liaodong: "yan", xinzheng: "han", yiyang: "han", xingyang: "han", shangdang: "han", handan: "zhao", jinyang: "zhao", dai: "zhao", wuan: "zhao", changping: "zhao", pingyang: "zhao", ye: "zhao", daliang: "wei", zhaoge: "wei", suiyang: "song", lingshou: "zhongshan", luoyang: "zhou", qufu: "lu", puyang: "wey" },
     cityOverrides: { xianyang: { troops: 45000 }, chengdu: { troops: 12000 }, handan: { troops: 35000, training: 70 }, linzi: { commerce: 88 }, daliang: { troops: 35000 } },
     placements: [
@@ -251,6 +255,7 @@ export const SCENARIOS = [
     sources: ["《史記·白起王翦列傳》《廉頗藺相如列傳》《秦本紀》《趙世家》", "《戰國策·趙策》", "楊寬《戰國史》"],
     states: ["qin", "zhao", "qi", "chu", "yan", "han", "wei", "zhou", "lu", "wey"],
     rulers: { qin: "king_zhaoxiang", zhao: "king_xiaocheng", qi: "king_jian_qi", chu: "king_kaolie", yan: "king_wucheng", han: "king_huanhui", wei: "king_anxi", zhou: "king_nan_zhou", lu: "duke_qing_lu", wey: "lord_huai_wey" },
+    officeSeeds: { qin: { baiqi: "generalissimo", fanju: "chancellor", wangjian: "shangqing" }, zhao: { lianpo: "generalissimo", linxiangru: "shangqing", pingyuanjun: "chancellor" }, chu: { chunshenjun: "chancellor" }, qi: { housheng: "chancellor" } },
     ownership: { xianyang: "qin", yueyang: "qin", yong: "qin", shangjun: "qin", hanzhong: "qin", shangyu: "qin", chengdu: "qin", ying: "qin", anyi: "qin", handan: "zhao", jinyang: "zhao", dai: "zhao", lingshou: "zhao", wuan: "zhao", changping: "zhao", shangdang: "zhao", pingyang: "zhao", ye: "zhao", linzi: "qi", jimo: "qi", ju: "qi", pinglu: "qi", suiyang: "qi", chen: "chu", shangcai: "chu", ye2: "chu", wan: "chu", gusu: "chu", kuaiji: "chu", changsha: "chu", ji: "yan", wuyang: "yan", liaodong: "yan", daliang: "wei", zhaoge: "wei", xinzheng: "han", yiyang: "han", xingyang: "han", luoyang: "zhou", qufu: "lu", puyang: "wey" },
     cityOverrides: { changping: { defense: 85, troops: 30000, morale: 80 }, handan: { troops: 60000, defense: 85 }, shangdang: { troops: 20000, defense: 70 }, xianyang: { troops: 55000, gold: 6000, food: 70000 }, linzi: { population: 400000, commerce: 90, troops: 40000 }, daliang: { troops: 40000, commerce: 80 }, ying: { troops: 20000 }, chen: { troops: 35000 }, ji: { troops: 25000 }, xinzheng: { troops: 20000, defense: 70 }, luoyang: { troops: 3000, defense: 30 }, qufu: { troops: 5000 }, puyang: { troops: 4000 } },
     placements: [
@@ -292,6 +297,7 @@ export const SCENARIOS = [
     sources: ["《史記·秦始皇本紀》《白起王翦列傳》《廉頗藺相如列傳》《刺客列傳》《李斯列傳》", "《戰國策》", "楊寬《戰國史》"],
     states: ["qin", "zhao", "chu", "wei", "qi", "yan", "han", "wey"],
     rulers: { qin: "yingzheng", zhao: "king_qian", chu: "king_you", wei: "king_jingmin", qi: "king_jian_qi", yan: "king_xi", han: "king_an", wey: "lord_yuan_wey" },
+    officeSeeds: { qin: { lisi: "chancellor", wangjian: "generalissimo", wangben: "shangqing" }, zhao: { limu: "generalissimo", guokai: "chancellor" }, yan: { taizidan: "shangqing" } },
     ownership: { xianyang: "qin", yueyang: "qin", yong: "qin", shangjun: "qin", hanzhong: "qin", shangyu: "qin", chengdu: "qin", ying: "qin", anyi: "qin", handan: "zhao", jinyang: "zhao", dai: "zhao", lingshou: "zhao", wuan: "zhao", changping: "zhao", shangdang: "zhao", pingyang: "zhao", ye: "zhao", chen: "chu", shangcai: "chu", ye2: "chu", wan: "chu", gusu: "chu", kuaiji: "chu", changsha: "chu", daliang: "wei", zhaoge: "wei", linzi: "qi", jimo: "qi", ju: "qi", pinglu: "qi", suiyang: "qi", ji: "yan", wuyang: "yan", liaodong: "yan", xinzheng: "han", yiyang: "han", xingyang: "han", puyang: "wey" },
     cityOverrides: { xianyang: { troops: 70000, gold: 8000, food: 90000, defense: 90 }, handan: { troops: 50000, defense: 85 }, chen: { troops: 40000 }, linzi: { troops: 35000, commerce: 85 }, daliang: { troops: 30000 }, ji: { troops: 25000 }, xinzheng: { troops: 15000 } },
     placements: [

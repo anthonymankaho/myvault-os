@@ -6,6 +6,7 @@ import { OFFICER_BY_ID } from "./ws-data.mjs";
 import { SCENARIO_BY_ID, EVENT_BY_ID, RANDOM_EVENTS } from "./ws-scenarios.mjs";
 import { clamp, round, chance, pick, weightedPick, randomInt, SEASON_OF_MONTH } from "./ws-util.mjs";
 import { spawnWanderer, log } from "./ws-engine.mjs";
+import { refreshStats } from "./ws-court.mjs";
 
 const citiesOf = (state, key) => Object.values(state.cities).filter((c) => c.active && c.state === key);
 const officersOf = (state, key) => Object.values(state.officers).filter((o) => o.state === key && o.status === "active");
@@ -164,16 +165,19 @@ export function applyEventEffects(state, effects, ctx = {}) {
           const base = OFFICER_BY_ID[ef.officer];
           if (!base) break;
           const cap = citiesOf(state, ef.state).find((c) => c.tier === "capital") ?? citiesOf(state, ef.state)[0];
-          o = state.officers[ef.officer] = { id: base.id, name: base.name, home: base.home, state: ef.state, stats: { ...base.stats }, loyalty: 100, ambition: base.ambition, personality: base.personality, traits: [...base.traits], birth: base.birth, death: base.death, age: base.birth != null ? state.year - base.birth : 40, status: "active", location: cap?.id ?? null, position: "governor", acted: false, wounded: 0, bio: base.bio };
+          o = state.officers[ef.officer] = { id: base.id, name: base.name, home: base.home, state: ef.state, stats: { ...base.stats }, baseStats: { ...base.stats }, office: null, loyalty: 100, ambition: base.ambition, personality: base.personality, traits: [...base.traits], birth: base.birth, death: base.death, age: base.birth != null ? state.year - base.birth : 40, status: "active", location: cap?.id ?? null, position: "governor", acted: false, wounded: 0, bio: base.bio };
           if (cap) { cap.officers.push(o.id); cap.governor = o.id; }
         }
+        const oldRuler = state.officers[st.ruler];
         st.ruler = o.id; o.state = ef.state; o.loyalty = 100; o.status = "active";
+        o.office = null; // ruler holds rank, not office
+        refreshStats(state, oldRuler); refreshStats(state, o);
         break;
       }
       case "spawnFree": {
         const base = OFFICER_BY_ID[ef.officer];
         if (base && !state.officers[ef.officer]) {
-          state.officers[ef.officer] = { id: base.id, name: base.name, home: base.home, state: null, stats: { ...base.stats }, loyalty: 50, ambition: base.ambition, personality: base.personality, traits: [...base.traits], birth: base.birth, death: base.death, age: base.birth != null ? state.year - base.birth : 40, status: "free", location: ef.city, position: null, acted: false, wounded: 0, bio: base.bio };
+          state.officers[ef.officer] = { id: base.id, name: base.name, home: base.home, state: null, stats: { ...base.stats }, baseStats: { ...base.stats }, office: null, loyalty: 50, ambition: base.ambition, personality: base.personality, traits: [...base.traits], birth: base.birth, death: base.death, age: base.birth != null ? state.year - base.birth : 40, status: "free", location: ef.city, position: null, acted: false, wounded: 0, bio: base.bio };
         }
         break;
       }

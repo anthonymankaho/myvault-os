@@ -57,3 +57,147 @@ export function tierOf(affinity) {
   if (affinity > 10) return { key: "hostile", name: "敵對", color: "#f0a060" };
   return { key: "war", name: "戰爭", color: "#e05252" };
 }
+// ---------------------------------------------------------------------------
+// Effective stats. baseStats is the snapshot after the global +10 (data level);
+// rank (ruler-only) and office (holder-only) bonuses are recomputed, never
+// incremental, so dismissal restores exact base values even at the 100 cap.
+// ---------------------------------------------------------------------------
+import { clamp } from "./ws-util.mjs";
+import { log, citiesOf, officersOf } from "./ws-engine.mjs";
+
+const capitalOf = (state, key) => citiesOf(state, key).find((c) => c.tier === "capital") ?? citiesOf(state, key)[0];
+
+export function refreshStats(state, officer) {
+  if (!officer) return;
+  if (!officer.baseStats) officer.baseStats = { ...officer.stats };
+  if (officer.status !== "active" || !officer.state) officer.office = null;
+  const st = officer.state ? state.states[officer.state] : null;
+  const rankBonus = st && st.ruler === officer.id ? (RANKS[st.rank]?.bonus ?? 0) : 0;
+  const officeBonus = officer.office ? (OFFICE_BY_KEY[officer.office]?.bonus ?? 0) : 0;
+  for (const k of ["lead", "war", "int", "pol", "cha"]) {
+    officer.stats[k] = clamp(officer.baseStats[k] + rankBonus + officeBonus, 0, 100);
+  }
+}
+
+export function appointOffice(state, officerId, officeKey) {
+  const officer = state.officers[officerId];
+  const spec = OFFICE_BY_KEY[officeKey];
+  if (!officer || officer.status !== "active" || !officer.state) return { ok: false, reason: "武將不在職。" };
+  if (!spec) return { ok: false, reason: "無效官階。" };
+  if (state.states[officer.state]?.ruler === officerId) return { ok: false, reason: "君主不任官職（爵位自有加成）。" };
+  if (officer.office) return { ok: false, reason: "已任官職，須先罷免。" };
+  if (spec.slots != null) {
+    const held = officersOf(state, officer.state).filter((o) => o.office === officeKey).length;
+    if (held >= spec.slots) return { ok: false, reason: `${spec.name}名額已滿（${spec.slots}席）。` };
+  }
+  const cap = capitalOf(state, officer.state);
+  if (!cap || cap.gold < spec.fee) return { ok: false, reason: `任官須${spec.fee}金，國都庫金不足。` };
+  cap.gold -= spec.fee;
+  officer.office = officeKey;
+  refreshStats(state, officer);
+  log(state, `${state.states[officer.state].name}任${officer.name}為${officeName(officeKey, officer.state)}（全能力+${spec.bonus}）。`, "personnel");
+  return { ok: true };
+}
+
+export function dismissOffice(state, officerId) {
+  const officer = state.officers[officerId];
+  if (!officer?.office) return { ok: false, reason: "未任官職。" };
+  const name = officeName(officer.office, officer.state);
+  officer.office = null;
+  refreshStats(state, officer);
+  if (officer.state && state.states[officer.state]) log(state, `${state.states[officer.state].name}罷${officer.name}之${name}。`, "personnel");
+  return { ok: true };
+}
+
+// Historical seeding at scenario start (no fee). Silently skips officers not
+// placed in the scenario, rulers, and full slots.
+export function seedCourt(state, scenario) {
+  for (const [key, seeds] of Object.entries(scenario.officeSeeds ?? {})) {
+    if (!state.states[key]?.alive) continue;
+    for (const [officerId, officeKey] of Object.entries(seeds)) {
+      const o = state.officers[officerId];
+      const spec = OFFICE_BY_KEY[officeKey];
+      if (!o || !spec || o.status !== "active" || o.state !== key || o.office) continue;
+      if (state.states[key].ruler === officerId) continue;
+      if (spec.slots != null && officersOf(state, key).filter((x) => x.office === officeKey).length >= spec.slots) continue;
+      o.office = officeKey;
+      refreshStats(state, o);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 天子令 — Son-of-Heaven commands. Player-only, Zhou-only, with cooldowns.
+// ---------------------------------------------------------------------------
+export const ZHOU_COMMANDS = {
+  publicEnemy: { name: "天子令・公敵", en: "Public Enemy", cooldown: 12, desc: "詔告天下共討之：全部勢力與目標轉為敵對開戰。" },
+  enfeoff: { name: "天子令・封爵", en: "Enfeoff", cooldown: 6, desc: "冊封爵位升一級（侯→伯→公→王），其對周好感+20。" },
+  tax: { name: "天子令・收稅", en: "Royal Tax", cooldown: 12, desc: "徵貢諸侯：對周好感>30者納其國都金10%，拒者（好感11–30）對周好感-5。" },
+};
+
+export function zhouCommand(state, cmd, targetKey) {
+  const spec = ZHOU_COMMANDS[cmd];
+  if (!spec) return { ok: false, reason: "未知天子令。" };
+  if (state.playerState !== "zhou") return { ok: false, reason: "天子令唯周王可用。" };
+  const zhou = state.states.zhou;
+  if (!zhou?.alive) return { ok: false, reason: "周室已亡。" };
+  state.zhouCooldowns ??= {};
+  if ((state.zhouCooldowns[cmd] ?? 0) > state.turn) return { ok: false, reason: `${spec.name}冷卻中，第${state.zhouCooldowns[cmd]}回合後可用。` };
+  const zhouCap = capitalOf(state, "zhou");
+
+  if (cmd === "enfeoff") {
+    const st = state.states[targetKey];
+    if (!st?.alive || targetKey === "zhou") return { ok: false, reason: "對象不存在或已亡。" };
+    const idx = RANK_ORDER.indexOf(st.rank ?? "hou");
+    if (idx >= RANK_ORDER.length - 1) return { ok: false, reason: `${st.name}已爵至王，無可再封。` };
+    const oldRuler = state.officers[st.ruler];
+    st.rank = RANK_ORDER[idx + 1];
+    refreshStats(state, oldRuler);
+    const r = st.relations.zhou;
+    if (r) r.value = clamp(r.value + 20, -100, 100);
+    state.zhouCooldowns[cmd] = state.turn + spec.cooldown;
+    log(state, `天子冊封${st.name}為${RANKS[st.rank].name}，${st.name}感戴周室（好感+20）。`, "diplomacy");
+    return { ok: true, text: `${st.name}晉爵${RANKS[st.rank].name}。` };
+  }
+
+  if (cmd === "publicEnemy") {
+    const st = state.states[targetKey];
+    if (!st?.alive || targetKey === "zhou") return { ok: false, reason: "對象不存在或已亡。" };
+    for (const other of Object.values(state.states)) {
+      if (!other.alive || other.key === targetKey) continue;
+      for (const [a, b] of [[other.key, targetKey], [targetKey, other.key]]) {
+        const r = state.states[a].relations[b];
+        if (!r) continue;
+        r.value = -75; r.war = true; r.alliance = false; r.nap = false; r.trade = false;
+      }
+    }
+    state.zhouCooldowns[cmd] = state.turn + spec.cooldown;
+    log(state, `天子詔曰：${st.name}不臣，天下共擊之！諸侯皆與${st.name}敵對開戰。`, "diplomacy");
+    return { ok: true, text: `天下共討${st.name}。` };
+  }
+
+  if (cmd === "tax") {
+    if (!zhouCap) return { ok: false, reason: "周無城邑。" };
+    let collected = 0, refusers = 0;
+    for (const st of Object.values(state.states)) {
+      if (!st.alive || st.key === "zhou") continue;
+      const r = st.relations.zhou;
+      if (!r) continue;
+      const aff = affinityOf(r);
+      if (aff > 30) {
+        const cap = capitalOf(state, st.key);
+        if (!cap) continue;
+        const tribute = Math.round(cap.gold * 0.1);
+        cap.gold -= tribute; zhouCap.gold += tribute; collected += tribute;
+      } else if (aff > 10) {
+        r.value = clamp(r.value - 5, -100, 100);
+        refusers += 1;
+      }
+    }
+    state.zhouCooldowns[cmd] = state.turn + spec.cooldown;
+    log(state, `天子收稅於諸侯，得贡金${collected}；拒貢者${refusers}國（好感-5）。`, "diplomacy");
+    return { ok: true, text: `得貢金${collected}，拒貢${refusers}國。` };
+  }
+
+  return { ok: false, reason: "未知天子令。" };
+}

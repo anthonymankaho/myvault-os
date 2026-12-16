@@ -9,6 +9,7 @@ import { createBattle, autoResolveBattle, finalizeBattle } from "./ws-battle.mjs
 import { runAiTurn } from "./ws-ai.mjs";
 import { checkScriptedEvents, checkBattleEvents, rollRandomEvents, applyEventEffects } from "./ws-events.mjs";
 import { proposeDiplomacy, aiDiplomacy } from "./ws-diplomacy.mjs";
+import { INITIAL_RANKS, refreshStats, seedCourt } from "./ws-court.mjs";
 
 export const DIFFICULTIES = {
   easy: { name: "輕鬆", en: "Easy", aiResource: 0.85, aiAggression: 0.8, playerBonus: 1.15 },
@@ -39,6 +40,7 @@ export function createGame(scenarioId, playerState, difficulty = "normal", seed 
     turn: 1, year: scenario.year, month: scenario.month,
     firedEvents: [], log: [], pendingBattles: [], activeBattle: null,
     states: {}, cities: {}, officers: {}, armies: [],
+    zhouCooldowns: {},
     outcome: null,
   };
 
@@ -53,6 +55,7 @@ export function createGame(scenarioId, playerState, difficulty = "normal", seed 
     state.states[key] = {
       key, name: meta.name, color: meta.color, alive: true,
       ruler: scenario.rulers[key] ?? null,
+      rank: scenario.ranks?.[key] ?? INITIAL_RANKS[key] ?? "hou",
       taxRate: "normal",
       personality: OFFICER_BY_ID[scenario.rulers[key]]?.personality ?? "cautious",
       relations,
@@ -93,7 +96,8 @@ export function createGame(scenarioId, playerState, difficulty = "normal", seed 
     state.officers[officerId] = {
       id: base.id, name: base.name, home: base.home,
       state: status === "free" ? null : owner,
-      stats: { ...base.stats }, loyalty: status === "free" ? 50 : loyalty,
+      stats: { ...base.stats }, baseStats: { ...base.stats }, office: null,
+      loyalty: status === "free" ? 50 : loyalty,
       ambition: base.ambition, personality: base.personality, traits: [...base.traits],
       birth: base.birth, death: base.death, age,
       status, location: cityId, position: position ?? null,
@@ -114,8 +118,11 @@ export function createGame(scenarioId, playerState, difficulty = "normal", seed 
       ruler.position = "governor";
       const capital = Object.values(state.cities).find((c) => c.state === key && c.tier === "capital");
       if (capital) { capital.governor = rulerId; ruler.location = capital.id; }
+      refreshStats(state, ruler);
     }
   }
+
+  seedCourt(state, scenario);
 
   log(state, `${scenario.name}（${state.year < 0 ? "公元前" + -state.year : state.year}年）開始。玩家選擇${STATES[playerState].name}國。`, "start");
   return state;
@@ -356,9 +363,10 @@ export function spawnWanderer(state, cityId) {
   const id = `wanderer_${state.idCounter}_${wandererCounter}`;
   const name = pick(state, WANDERER_NAMES);
   const stat = () => randomInt(state, 45, 82);
+  const wStats = { lead: stat(), war: stat(), int: stat(), pol: stat(), cha: stat() };
   state.officers[id] = {
     id, name, home: null, state: null,
-    stats: { lead: stat(), war: stat(), int: stat(), pol: stat(), cha: stat() },
+    stats: { ...wStats }, baseStats: { ...wStats }, office: null,
     loyalty: 50, ambition: randomInt(state, 20, 70), personality: pick(state, ["bold", "cautious", "loyal", "diplomatic"]),
     traits: chance(state, 0.2) ? [pick(state, ["名士", "猛將", "神算", "商才"])] : [],
     birth: null, death: null, age: randomInt(state, 22, 55),
@@ -385,6 +393,8 @@ export function recruitOfficer(state, cityId, targetId, officerId, gift = 0) {
   if (chance(state, probability)) {
     target.status = "active";
     target.state = city.state;
+    target.office = null;
+    refreshStats(state, target);
     target.loyalty = clamp(55 + gift / 30 + officer.stats.cha / 10, 40, 90);
     target.position = null;
     if (!city.officers.includes(targetId)) city.officers.push(targetId);
@@ -697,11 +707,13 @@ function defectOfficer(state, officer) {
   if (from?.governor === officer.id) from.governor = null;
   if (target) {
     const cap = citiesOf(state, target.key).find((c) => c.tier === "capital") ?? citiesOf(state, target.key)[0];
-    officer.state = target.key; officer.location = cap?.id ?? null; officer.loyalty = 60; officer.position = null;
+    officer.state = target.key; officer.location = cap?.id ?? null; officer.loyalty = 60; officer.position = null; officer.office = null;
+    refreshStats(state, officer);
     if (cap) cap.officers.push(officer.id);
     log(state, `${officer.name}心懷異志，叛奔${target.name}！`, "defect");
   } else {
-    officer.status = "free"; officer.state = null; officer.loyalty = 50;
+    officer.status = "free"; officer.state = null; officer.loyalty = 50; officer.office = null;
+    refreshStats(state, officer);
     log(state, `${officer.name}掛印而去，成為在野。`, "defect");
   }
 }
@@ -733,7 +745,10 @@ export function succeedRuler(state, key) {
   const candidates = officersOf(state, key).filter((o) => o.id !== st.ruler);
   const heir = candidates.sort((a, b) => (b.stats.cha + b.stats.pol) - (a.stats.cha + a.stats.pol))[0];
   if (heir) {
+    const old = state.officers[st.ruler];
     st.ruler = heir.id; heir.loyalty = 100;
+    heir.office = null; // ruler holds rank, not office
+    refreshStats(state, old); refreshStats(state, heir);
     log(state, `${STATES[key].name}以${heir.name}繼位（史實繼承人待考，遊戲以重臣繼之）。`, "succession");
   } else {
     eliminateState(state, key, "無後繼");
@@ -744,7 +759,7 @@ export function eliminateState(state, key, reason = "") {
   const st = state.states[key];
   if (!st || !st.alive) return;
   st.alive = false;
-  for (const o of officersOf(state, key)) { o.status = "free"; o.state = null; o.loyalty = 50; }
+  for (const o of officersOf(state, key)) { o.status = "free"; o.state = null; o.loyalty = 50; o.office = null; refreshStats(state, o); }
   log(state, `${STATES[key].name}亡${reason ? "（" + reason + "）" : ""}。`, "fall");
 }
 
@@ -815,7 +830,11 @@ export function endTurn(state) {
 // Called by UI after all pending interactive battles are finalized.
 export function startPlayerPhase(state) {
   state.pendingBattles = [];
-  for (const officer of Object.values(state.officers)) officer.acted = false;
+  for (const officer of Object.values(state.officers)) {
+    officer.acted = false;
+    // captured/dead/free officers lose court offices; refresh keeps stats honest
+    if (officer.status !== "active" && officer.office) { officer.office = null; refreshStats(state, officer); }
+  }
   // remove dead/captured officers from city lists
   for (const city of Object.values(state.cities)) {
     city.officers = city.officers.filter((id) => state.officers[id]?.status === "active" && state.officers[id]?.location === city.id);

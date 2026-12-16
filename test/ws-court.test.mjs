@@ -63,3 +63,117 @@ test("INITIAL_RANKS historical defaults", () => {
   assert.equal(INITIAL_RANKS.qi, "hou");
   assert.equal(INITIAL_RANKS.zhao, "hou");
 });
+// ---- Task 3: engine integration ----
+import { createGame, succeedRuler, eliminateState, citiesOf, officersOf } from "../games/ws-engine.mjs";
+import { refreshStats, appointOffice, dismissOffice, zhouCommand } from "../games/ws-court.mjs";
+
+const mk = (player = "qin") => createGame("changping", player, "normal", 12345);
+
+test("rank bonus applies to ruler only (qin=bo+5)", () => {
+  const s = mk();
+  const ruler = s.officers[s.states.qin.ruler]; // king_zhaoxiang [80,55,90,98,92] after +10
+  assert.equal(s.states.qin.rank, "bo");
+  assert.equal(ruler.stats.lead, 85);
+  assert.equal(ruler.stats.pol, 100); // 98+5 capped
+  const wanghe = s.officers.wanghe; // unseeded, no office
+  assert.equal(wanghe.office, null);
+  assert.equal(wanghe.stats.war, 85); // 75+10, NO rank bonus
+  assert.equal(s.officers.baiqi.baseStats.war, 98); // base preserved under seed
+});
+
+test("appointOffice adds bonus; dismiss restores exact base even at cap", () => {
+  const s = mk();
+  dismissOffice(s, "baiqi"); // clear historical seed first
+  const before = s.cities.xianyang.gold;
+  const res = appointOffice(s, "baiqi", "generalissimo");
+  assert.ok(res.ok, res.reason);
+  assert.equal(s.officers.baiqi.office, "generalissimo");
+  assert.equal(s.officers.baiqi.stats.war, 100); // 98+9 capped
+  assert.equal(s.officers.baiqi.stats.int, 99);  // 90+9
+  assert.equal(s.cities.xianyang.gold, before - 450);
+  const dis = dismissOffice(s, "baiqi");
+  assert.ok(dis.ok);
+  assert.equal(s.officers.baiqi.office, null);
+  assert.equal(s.officers.baiqi.stats.war, 98); // exact restore, no clamp drift
+  assert.equal(s.officers.baiqi.stats.lead, 100);
+});
+
+test("office slots enforced; ruler cannot hold office; fee required", () => {
+  const s = mk();
+  const qinOfficers = officersOf(s, "qin").filter((o) => o.id !== s.states.qin.ruler && !o.office);
+  assert.ok(appointOffice(s, qinOfficers[0].id, "yaqing").ok);
+  assert.ok(appointOffice(s, qinOfficers[1].id, "yaqing").ok);
+  const third = appointOffice(s, qinOfficers[2].id, "yaqing");
+  assert.equal(third.ok, false); // slots=2
+  const rulerRes = appointOffice(s, s.states.qin.ruler, "langzhong");
+  assert.equal(rulerRes.ok, false);
+  s.cities.xianyang.gold = 0;
+  const poor = appointOffice(s, qinOfficers[2].id, "langzhong");
+  assert.equal(poor.ok, false);
+});
+
+test("zhouCommand enfeoff raises rank and ruler bonus, adds affinity", () => {
+  const s = mk("zhou");
+  const relBefore = s.states.qin.relations.zhou.value;
+  const leadBefore = s.officers[s.states.qin.ruler].stats.lead;
+  const res = zhouCommand(s, "enfeoff", "qin");
+  assert.ok(res.ok, res.reason);
+  assert.equal(s.states.qin.rank, "gong");
+  assert.equal(s.officers[s.states.qin.ruler].stats.lead, leadBefore + 2);
+  assert.equal(s.states.qin.relations.zhou.value, relBefore + 20);
+  const again = zhouCommand(s, "enfeoff", "qin");
+  assert.equal(again.ok, false); // cooldown
+});
+
+test("zhouCommand enfeoff rejects wang target and non-zhou player", () => {
+  const s = mk("zhou");
+  assert.equal(zhouCommand(s, "enfeoff", "chu").ok, false); // chu already wang
+  const s2 = mk("qin");
+  assert.equal(zhouCommand(s2, "enfeoff", "zhao").ok, false);
+});
+
+test("zhouCommand publicEnemy makes all states hostile to target", () => {
+  const s = mk("zhou");
+  const res = zhouCommand(s, "publicEnemy", "zhao");
+  assert.ok(res.ok, res.reason);
+  for (const st of Object.values(s.states)) {
+    if (!st.alive || st.key === "zhao") continue;
+    const r = st.relations.zhao;
+    assert.equal(r.war, true, `${st.key} at war with zhao`);
+    assert.ok(affinityOf(r) <= 15, `${st.key} affinity ${affinityOf(r)}`);
+    assert.equal(s.states.zhao.relations[st.key].war, true);
+  }
+});
+
+test("zhouCommand tax collects from affinity>30, refusers lose affinity", () => {
+  const s = mk("zhou");
+  const zhouCap = citiesOf(s, "zhou").find((c) => c.tier === "capital") ?? citiesOf(s, "zhou")[0];
+  const goldBefore = zhouCap.gold;
+  s.states.zhao.relations.zhou.value = -75; // affinity 13 → refuses
+  const relBefore = s.states.zhao.relations.zhou.value;
+  const res = zhouCommand(s, "tax", null);
+  assert.ok(res.ok, res.reason);
+  assert.ok(zhouCap.gold > goldBefore);
+  assert.equal(s.states.zhao.relations.zhou.value, relBefore - 5);
+});
+
+test("succession transfers rank bonus; elimination clears offices", () => {
+  const s = mk();
+  appointOffice(s, "baiqi", "generalissimo");
+  const oldRuler = s.officers[s.states.qin.ruler];
+  succeedRuler(s, "qin");
+  const newRuler = s.officers[s.states.qin.ruler];
+  assert.notEqual(newRuler.id, oldRuler.id);
+  assert.equal(oldRuler.stats.lead, oldRuler.baseStats.lead); // bonus removed
+  assert.equal(newRuler.stats.lead, Math.min(100, newRuler.baseStats.lead + 5));
+  eliminateState(s, "qin");
+  assert.equal(s.officers.baiqi.office, null);
+  assert.equal(s.officers.baiqi.stats.war, s.officers.baiqi.baseStats.war);
+});
+
+test("historical office seeding present at game start", () => {
+  const s = mk();
+  assert.equal(s.officers.baiqi.office, "generalissimo");
+  assert.equal(s.officers.lianpo.office, "generalissimo");
+  assert.equal(s.officers.chunshenjun.office, "chancellor");
+});
