@@ -11,6 +11,7 @@ import {
   DIFFICULTIES, TAX_RATES, isPlayer, compTotal, compAttack, compDefense,
 } from "./ws-engine.mjs";
 import { DIPLOMACY_ACTIONS } from "./ws-diplomacy.mjs";
+import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
 import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion } from "./ws-hexbattle.mjs";
 import { checkBattleEvents } from "./ws-events.mjs";
@@ -392,8 +393,8 @@ function renderCityPanel(s) {
     </div>
     <div class="card">
       <h4>城中人物（${officers.length}）</h4>
-      ${officers.length ? `<table class="tbl"><thead><tr><th>姓名</th><th>統</th><th>武</th><th>智</th><th>政</th><th>魅</th><th>忠</th><th>職</th></tr></thead><tbody>
-        ${officers.map((o) => `<tr class="click" data-officer="${o.id}"><td>${esc(o.name)}${o.status === "free" ? ' <span class="pill">在野</span>' : o.status === "captured" ? ' <span class="pill" style="color:#f0a0a0">俘</span>' : ""}</td><td>${o.stats.lead}</td><td>${o.stats.war}</td><td>${o.stats.int}</td><td>${o.stats.pol}</td><td>${o.stats.cha}</td><td class="${o.loyalty > 70 ? "loyal-hi" : o.loyalty > 45 ? "loyal-mid" : "loyal-lo"}">${o.loyalty}</td><td>${o.position ? POSITIONS[o.position].name : "—"}</td></tr>`).join("")}
+      ${officers.length ? `<table class="tbl"><thead><tr><th>姓名</th><th>統</th><th>武</th><th>智</th><th>政</th><th>魅</th><th>忠</th><th>職</th><th>官</th></tr></thead><tbody>
+        ${officers.map((o) => `<tr class="click" data-officer="${o.id}"><td>${esc(o.name)}${o.status === "free" ? ' <span class="pill">在野</span>' : o.status === "captured" ? ' <span class="pill" style="color:#f0a0a0">俘</span>' : ""}</td><td>${o.stats.lead}</td><td>${o.stats.war}</td><td>${o.stats.int}</td><td>${o.stats.pol}</td><td>${o.stats.cha}</td><td class="${o.loyalty > 70 ? "loyal-hi" : o.loyalty > 45 ? "loyal-mid" : "loyal-lo"}">${o.loyalty}</td><td>${o.position ? POSITIONS[o.position].name : "—"}</td><td>${o.office ? officeName(o.office, o.state) : "—"}</td></tr>`).join("")}
       </tbody></table>` : `<div class="hint">無人物。</div>`}
     </div>`;
 }
@@ -408,8 +409,8 @@ function renderOfficersPanel(s) {
   });
   const th = (k, label) => `<th data-sort="${k}">${label}${key === k ? (dir < 0 ? " ▼" : " ▲") : ""}</th>`;
   return `<div class="card"><h4>己方武將（${list.length}）</h4>
-    <table class="tbl"><thead><tr>${th("name", "姓名")}${th("lead", "統")}${th("war", "武")}${th("int", "智")}${th("pol", "政")}${th("cha", "魅")}${th("loyalty", "忠")}${th("location", "駐地")}<th>職</th></tr></thead>
-    <tbody>${sorted.map((o) => `<tr class="click" data-officer="${o.id}"><td>${esc(o.name)}${o.acted ? ' <span class="pill" style="color:#6b7a6e">已動</span>' : ""}${o.wounded > 0 ? ' <span class="pill" style="color:#f0a0a0">傷</span>' : ""}</td><td>${o.stats.lead}</td><td>${o.stats.war}</td><td>${o.stats.int}</td><td>${o.stats.pol}</td><td>${o.stats.cha}</td><td class="${o.loyalty > 70 ? "loyal-hi" : o.loyalty > 45 ? "loyal-mid" : "loyal-lo"}">${o.loyalty}</td><td>${esc(s.cities[o.location]?.name ?? "—")}</td><td>${o.position ? POSITIONS[o.position].name : "—"}</td></tr>`).join("")}</tbody></table>
+    <table class="tbl"><thead><tr>${th("name", "姓名")}${th("lead", "統")}${th("war", "武")}${th("int", "智")}${th("pol", "政")}${th("cha", "魅")}${th("loyalty", "忠")}${th("location", "駐地")}<th>職</th><th>官</th></tr></thead>
+    <tbody>${sorted.map((o) => `<tr class="click" data-officer="${o.id}"><td>${esc(o.name)}${o.acted ? ' <span class="pill" style="color:#6b7a6e">已動</span>' : ""}${o.wounded > 0 ? ' <span class="pill" style="color:#f0a0a0">傷</span>' : ""}</td><td>${o.stats.lead}</td><td>${o.stats.war}</td><td>${o.stats.int}</td><td>${o.stats.pol}</td><td>${o.stats.cha}</td><td class="${o.loyalty > 70 ? "loyal-hi" : o.loyalty > 45 ? "loyal-mid" : "loyal-lo"}">${o.loyalty}</td><td>${esc(s.cities[o.location]?.name ?? "—")}</td><td>${o.position ? POSITIONS[o.position].name : "—"}</td><td>${o.office ? officeName(o.office, o.state) : "—"}</td></tr>`).join("")}</tbody></table>
     <div class="hint" style="margin-top:8px">點姓名查看详情、褒賞、移動、任命。每將每回合可行動一次。</div>
   </div>`;
 }
@@ -430,15 +431,28 @@ function renderMilitaryPanel(s) {
 function renderDiplomacyPanel(s) {
   const st = s.states[s.playerState];
   const others = Object.values(s.states).filter((x) => x.alive && x.key !== s.playerState);
-  return `<div class="card"><h4>外交 Relations</h4>
+  const myRank = RANKS[st.rank ?? "hou"];
+  const zhouCard = s.playerState === "zhou" && st.alive ? `
+    <div class="card"><h4 style="color:#fde68a">天子令 Son of Heaven</h4>
+      <div class="field"><label>對象（公敵／封爵用）</label><select id="zhou-target">${others.map((o) => `<option value="${o.key}">${stateName(o.key)}（${RANKS[o.rank ?? "hou"].name}・好感${affinityOf(o.relations.zhou)}）</option>`).join("")}</select></div>
+      <div class="cmd-row">${Object.entries(ZHOU_COMMANDS).map(([k, d]) => {
+        const cd = s.zhouCooldowns?.[k] ?? 0;
+        const ready = cd <= s.turn;
+        return `<button class="btn btn-sm ${ready ? "" : "btn-ghost"}" data-zhou="${k}" ${ready ? "" : "disabled"} title="${d.desc}">${d.name}${ready ? "" : `（第${cd}回合）`}</button>`;
+      }).join("")}</div>
+      <div class="hint" style="margin-top:8px">公敵：天下共討之（冷卻12回合）。封爵：爵升一級、其對周好感+20（冷卻6）。收稅：好感>30者納國都金10%，拒者好感-5（冷卻12）。</div>
+    </div>` : "";
+  return `<div class="card"><h4>外交 Relations <span class="pill" style="color:#fde68a;border-color:#fde68a66">本國爵位：${myRank.name}（君主全能力+${myRank.bonus}）</span></h4>
     ${others.map((o) => {
       const r = st.relations[o.key];
-      const tags = [r.alliance ? "同盟" : "", r.nap ? "互不侵犯" : "", r.trade ? "通商" : "", r.war ? "戰爭" : "", o.vassalOf === s.playerState ? "臣服" : ""].filter(Boolean).join("・");
-      return `<div class="kv"><span style="color:${stateColor(o.key)}">${stateName(o.key)} <span class="hint">${tags || "中立"}</span></span><span class="${r.value > 20 ? "loyal-hi" : r.value < -30 ? "loyal-lo" : "loyal-mid"}">${r.value > 0 ? "+" : ""}${r.value}</span></div>`;
+      const aff = affinityOf(r);
+      const tier = tierOf(aff);
+      const tags = [r.alliance ? "盟約" : "", r.nap ? "互不侵犯" : "", r.trade ? "通商" : "", r.war ? "戰爭" : "", o.vassalOf === s.playerState ? "臣服" : ""].filter(Boolean).join("・");
+      return `<div class="kv"><span style="color:${stateColor(o.key)}">${stateName(o.key)} <span class="pill" style="color:${tier.color};border-color:${tier.color}66">${tier.name}</span> <span class="hint">${tags} ${RANKS[o.rank ?? "hou"].name}</span></span><span style="color:${tier.color}">好感 ${aff}</span></div>`;
     }).join("")}
     <div class="cmd-row" style="margin-top:12px"><button class="btn btn-sm" data-dip="open">遣使外交</button></div>
-    <div class="hint" style="margin-top:8px">同盟須關係≥25；合縱可聯合諸侯共抗強敵。結果受國力、軍力、關係、武將能力、性格影響。</div>
-  </div>`;
+    <div class="hint" style="margin-top:8px">好感度分級：同盟>80・普通>50・險惡>30・敵對>10・≤10戰爭。締盟須好感>80；合縱可聯合諸侯共抗強敵。結果受國力、軍力、好感、武將能力、性格影響。</div>
+  </div>${zhouCard}`;
 }
 
 function renderIntelPanel(s) {
@@ -476,6 +490,13 @@ function wirePanel() {
   app.querySelectorAll("[data-attackfrom]").forEach((b) => b.addEventListener("click", () => openMilitary(b.dataset.attackfrom, "attack")));
   app.querySelectorAll("[data-intelfrom]").forEach((b) => b.addEventListener("click", () => openIntel(b.dataset.intelfrom)));
   app.querySelector("[data-dip='open']")?.addEventListener("click", () => openDiplomacy());
+  app.querySelectorAll("[data-zhou]").forEach((b) => b.addEventListener("click", () => {
+    const cmd = b.dataset.zhou;
+    const target = app.querySelector("#zhou-target")?.value ?? null;
+    const res = zhouCommand(ui.state, cmd, cmd === "tax" ? null : target);
+    if (res.ok) { toast(res.text ?? "天子令已頒。"); saves.autosave(ui.state); render(); }
+    else toast(res.reason);
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -540,8 +561,8 @@ function openDomestic(cityId, preset) {
 function openMilitary(cityId, mode = "attack") {
   const c = ui.state.cities[cityId];
   const s = ui.state;
-  const officers = officerOptions(cityId, (o) => o.stats.lead > 40);
-  if (!officers.length) { toast("城中無可用主帥（須統率>40且未行動）。"); return; }
+  const officers = officerOptions(cityId);
+  if (!officers.length) { toast("城中無可行動之武將為帥。"); return; }
   const targets = c.adjacent.map((id) => s.cities[id]).filter((n) => n?.active && n.state);
   const enemyTargets = targets.filter((n) => n.state !== s.playerState);
   const ownTargets = targets.filter((n) => n.state === s.playerState);
@@ -700,7 +721,7 @@ function openDiplomacy() {
   let action = "gift", toKey = others[0]?.key, officerId = officers.sort((a, b) => b.stats.cha - a.stats.cha)[0].id, amount = 300, against = others[0]?.key;
   const body = () => `
     <div class="field"><label>外交行動</label><div class="opt-grid">${Object.entries(DIPLOMACY_ACTIONS).map(([k, d]) => `<button class="opt ${k === action ? "sel" : ""}" data-da="${k}"><div class="t">${d.name}</div><div class="d">${d.desc}</div></button>`).join("")}</div></div>
-    <div class="field"><label>對象</label><select id="dip-to">${others.map((o) => `<option value="${o.key}" ${o.key === toKey ? "selected" : ""}>${stateName(o.key)}（關係${s.states[s.playerState].relations[o.key]?.value ?? 0}）</option>`).join("")}</select></div>
+    <div class="field"><label>對象</label><select id="dip-to">${others.map((o) => { const aff = affinityOf(s.states[s.playerState].relations[o.key]); return `<option value="${o.key}" ${o.key === toKey ? "selected" : ""}>${stateName(o.key)}（好感${aff}・${tierOf(aff).name}）</option>`; }).join("")}</select></div>
     <div class="field"><label>使者</label><select id="dip-officer">${officers.map((o) => `<option value="${o.id}" ${o.id === officerId ? "selected" : ""}>${esc(o.name)}（魅${o.stats.cha} 智${o.stats.int}）</option>`).join("")}</select></div>
     ${action === "gift" ? `<div class="field"><label>贈金：<b id="dip-amt-val">${amount}</b></label><input type="range" id="dip-amt" min="100" max="2000" step="100" value="${amount}"></div>` : ""}
     ${action === "coalition" ? `<div class="field"><label>合縱對象（共抗）</label><select id="dip-against">${others.map((o) => `<option value="${o.key}" ${o.key === against ? "selected" : ""}>${stateName(o.key)}</option>`).join("")}</select></div>` : ""}
@@ -737,6 +758,8 @@ function openOfficer(officerId) {
     <div class="kv"><span>野心</span><span>${o.ambition}</span></div>
     <div class="kv"><span>性格</span><span>${o.personality}</span></div>
     <div class="kv"><span>職位</span><span>${o.position ? POSITIONS[o.position].name : "—"}</span></div>
+    <div class="kv"><span>官階</span><span>${o.office ? officeName(o.office, o.state) + `（全能力+${OFFICE_BY_KEY[o.office].bonus}）` : "—"}</span></div>
+    ${o.state && ui.state.states[o.state]?.ruler === o.id ? `<div class="kv"><span>爵位</span><span style="color:#fde68a">${RANKS[ui.state.states[o.state].rank ?? "hou"].name}（君主全能力+${RANKS[ui.state.states[o.state].rank ?? "hou"].bonus}）</span></div>` : ""}
     <div class="stat-grid" style="margin-top:12px">
       ${statBar("統率", o.stats.lead, 100, "#e05252")}${statBar("武力", o.stats.war, 100, "#f0a060")}${statBar("智力", o.stats.int, 100, "#8ab4f0")}${statBar("政治", o.stats.pol, 100, "#a0d080")}${statBar("魅力", o.stats.cha, 100, "#c090f0")}
     </div>
@@ -747,6 +770,14 @@ function openOfficer(officerId) {
       <button class="btn btn-sm" id="off-transfer">移動</button>
       <button class="btn btn-sm" id="off-general">任將軍</button>
       <button class="btn btn-sm" id="off-advisor">任謀士</button>
+    </div>` : ""}
+    ${mine && o.status === "active" && ui.state.states[o.state]?.ruler !== o.id ? `
+    <div class="field" style="margin-top:10px"><label>朝廷官階（任官付金，全能力加成；君主不任官）</label>
+      <div class="cmd-row">
+        <select id="off-office">${OFFICES.map((f) => `<option value="${f.key}">${officeName(f.key, o.state)} +${f.bonus}（${f.fee}金・${f.slots == null ? "不限" : f.slots + "席"}）</option>`).join("")}</select>
+        <button class="btn btn-sm btn-primary" id="off-appoint">任官</button>
+        ${o.office ? `<button class="btn btn-sm" id="off-dismiss">罷官</button>` : ""}
+      </div>
     </div>` : ""}
     <div id="off-result"></div>`;
   openModal(`${esc(o.name)}${o.status === "captured" ? "（被俘）" : o.status === "free" ? "（在野）" : ""}`, body, `<button class="btn" id="modal-cancel">關閉</button>`);
@@ -760,6 +791,16 @@ function openOfficer(officerId) {
     el.querySelector("#off-transfer")?.addEventListener("click", () => { closeModal(); openTransfer(officerId); });
     el.querySelector("#off-general")?.addEventListener("click", () => { assignPosition(ui.state, officerId, "general"); closeModal(); render(); });
     el.querySelector("#off-advisor")?.addEventListener("click", () => { assignPosition(ui.state, officerId, "advisor"); closeModal(); render(); });
+    el.querySelector("#off-appoint")?.addEventListener("click", () => {
+      const res = appointOffice(ui.state, officerId, el.querySelector("#off-office").value);
+      if (res.ok) { closeModal(); render(); toast("已任官。"); }
+      else el.querySelector("#off-result").innerHTML = `<div class="result-msg no">${esc(res.reason)}</div>`;
+    });
+    el.querySelector("#off-dismiss")?.addEventListener("click", () => {
+      const res = dismissOffice(ui.state, officerId);
+      if (res.ok) { closeModal(); render(); toast("已罷官。"); }
+      else el.querySelector("#off-result").innerHTML = `<div class="result-msg no">${esc(res.reason)}</div>`;
+    });
   };
   renderModal();
 }
@@ -825,7 +866,12 @@ function openHelp() {
       <b style="color:var(--bronze2)">內政</b>：每將每回合行動一次。開墾／商業／城防／治安／訓練／徵兵／賑濟，真正影響 Game State。<b>徵兵上限＝人口×20%</b>（只限新增徵兵；駐兵可高於此，如歷史常備軍、增援、俘虜併入）。<br>
       <b style="color:var(--bronze2)">兵種</b>：步兵／騎兵／弩兵／車兵／水軍／銳士，各有攻擊力、防備力、成本與地形加成。徵兵時選兵種；戰鬥傷害按全軍兵種組成加權計算（騎兵平原強、弩兵守關強、車兵春秋平原強、水軍水鄉強）。<b>特殊兵種（只限該國徵募）</b>：周「近」評9（近衛）、秦「胡」評6（胡騎）／「射」評7（射士）、趙「胡」評6、韓魏齊「戈」評5（戈戟）、楚「卒」評6（楚卒）。<br>
       <b style="color:var(--bronze2)">軍事／戰鬥</b>：出陣攻相鄰敵城，行軍一回合抵達後進入<b>hex 戰棋戰場</b>（三國志式戰棋、原创 UI）：部隊按兵種分成棋子，點己子→點綠格移動／點紅圈攻擊；弩兵射程2；ZOC 貼敵只能移1格；地形格（平原／山地／關隘／水／林）影響移動與攻防；城壘（城防）破後攻軍入城即克城。士氣、補給、單挑、天氣入計算——計算結果＋可控隨機，非純隨機。亦可「快速結算」自動打完。AI 對 AI 自動結算。<br>
-      <b style="color:var(--bronze2)">外交</b>：贈禮／同盟／互不侵犯／通商／威脅／說服／合縱／破盟／求援／勸降。受國力、軍力、關係、武將能力、性格影響。<br>
+      <b style="color:var(--bronze2)">外交</b>：贈禮／同盟／互不侵犯／通商／威脅／說服／合縱／破盟／求援／勸降。受國力、軍力、好感、武將能力、性格影響。<br>
+      <b style="color:var(--bronze2)">好感度</b>：0–100。同盟>80・普通>50・險惡>30・敵對>10・≤10開戰。締結同盟須好感>80。<br>
+      <b style="color:var(--bronze2)">爵位</b>：周朝官爵 王+10／公+7／伯+5／侯+3，加成<b>只限君主</b>全能力。初始按史實（楚吳越自稱王、宋公、秦鄭伯、餘侯）。<br>
+      <b style="color:var(--bronze2)">官階</b>：相國(令尹)／上將軍／上卿／亞卿／卿／五大夫／上大夫／中大夫／下大夫／郎中，全能力+10至+1。於武將頁任官（付金、有名額），君主不任官。AI 亦自動任官。<br>
+      <b style="color:var(--bronze2)">天子令</b>：扮演周時可用——公敵（天下共討）、封爵（爵升一級+好感20）、收稅（徵貢諸侯）。各有冷卻。<br>
+      <b style="color:var(--bronze2)">領軍</b>：任何武將皆可為主帥（無統率門檻）。<br>
       <b style="color:var(--bronze2)">計略</b>：流言／破壞／離間，智力較量。<br>
       <b style="color:var(--bronze2)">存檔</b>：3 手動存檔位＋自動存檔，可匯出／匯入 JSON。<br><br>
       <b style="color:var(--bronze2)">史料分級 Provenance</b>：<br>
