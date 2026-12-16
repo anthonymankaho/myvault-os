@@ -504,7 +504,7 @@ function renderCityPanel(s) {
       <h4 style="color:${color}">${esc(c.name)} <span class="pill" style="color:${color};border-color:${color}66">${stateName(c.state)}</span> <span class="pill">${TERRAIN_LABELS[c.terrain]}</span></h4>
       <div class="hint" style="margin-bottom:10px">${esc(c.note)}</div>
       <div class="stat-grid">
-        ${statBar("人口", c.population, 500000, "#9aa79c")}
+        ${statBar("人口", c.population, 5000000, "#9aa79c")}
         ${statBar("兵力", c.troops, Math.max(cap, c.troops), "#e05252")}
         ${statBar("農業", c.agriculture, 100, "#a0d080")}
         ${statBar("商業", c.commerce, 100, "#e6c65a")}
@@ -512,8 +512,8 @@ function renderCityPanel(s) {
         ${statBar("治安", c.order, 100, "#2dd4bf")}
         ${statBar("訓練", c.training, 100, "#f0a060")}
         ${statBar("士氣", c.morale, 100, "#c090f0")}
-        ${statBar("金", c.gold, 10000, "#e6c65a")}
-        ${statBar("糧", c.food, 80000, "#a0d080")}
+        ${statBar("金", c.gold, 100000, "#e6c65a")}
+        ${statBar("糧", c.food, 800000, "#a0d080")}
       </div>
       <div class="hint" style="margin-top:8px">徵兵上限＝人口×20%＝<b style="color:#f0a0a0">${fmt(cap)}</b>（現駐兵${fmt(c.troops)}；駐兵可高於徵兵上限，如歷史常備軍／增援）。太守：${gov ? esc(gov.name) : "未任命"}。</div>
       <div class="hint" style="margin-top:6px">兵種：${compSummary(c.comp)} ・ 全軍攻×${compAttack(c.comp).toFixed(2)} 防×${compDefense(c.comp).toFixed(2)}</div>
@@ -803,7 +803,7 @@ function openPersonnel(cityId) {
     });
     el.querySelectorAll("[data-recruit]").forEach((b) => b.addEventListener("click", () => {
       if (!officers.length) { toast("無可行動武將。"); return; }
-      show(recruitOfficer(ui.state, cityId, b.dataset.recruit, officers[0].id, 200));
+      show(recruitOfficer(ui.state, cityId, b.dataset.recruit, officers[0].id, 2000));
     }));
     el.querySelectorAll("[data-gov]").forEach((b) => b.addEventListener("click", () => {
       const res = appointGovernor(ui.state, cityId, b.dataset.gov);
@@ -854,12 +854,12 @@ function openDiplomacy() {
   const officers = officersOf(s, s.playerState).filter((o) => !o.acted && o.wounded <= 0);
   if (!officers.length) { toast("無可行動之武將為使。"); return; }
   const others = Object.values(s.states).filter((x) => x.alive && x.key !== s.playerState);
-  let action = "gift", toKey = others[0]?.key, officerId = officers.sort((a, b) => b.stats.cha - a.stats.cha)[0].id, amount = 300, against = others[0]?.key;
+  let action = "gift", toKey = others[0]?.key, officerId = officers.sort((a, b) => b.stats.cha - a.stats.cha)[0].id, amount = 3000, against = others[0]?.key;
   const body = () => `
     <div class="field"><label>外交行動</label><div class="opt-grid">${Object.entries(DIPLOMACY_ACTIONS).map(([k, d]) => `<button class="opt ${k === action ? "sel" : ""}" data-da="${k}"><div class="t">${d.name}</div><div class="d">${d.desc}</div></button>`).join("")}</div></div>
     <div class="field"><label>對象</label><select id="dip-to">${others.map((o) => { const aff = affinityOf(s.states[s.playerState].relations[o.key]); return `<option value="${o.key}" ${o.key === toKey ? "selected" : ""}>${stateName(o.key)}（好感${aff}・${tierOf(aff).name}）</option>`; }).join("")}</select></div>
     <div class="field"><label>使者</label><select id="dip-officer">${officers.map((o) => `<option value="${o.id}" ${o.id === officerId ? "selected" : ""}>${esc(o.name)}（魅${o.stats.cha} 智${o.stats.int}）</option>`).join("")}</select></div>
-    ${action === "gift" ? `<div class="field"><label>贈金：<b id="dip-amt-val">${amount}</b></label><input type="range" id="dip-amt" min="100" max="2000" step="100" value="${amount}"></div>` : ""}
+    ${action === "gift" ? `<div class="field"><label>贈金：<b id="dip-amt-val">${amount}</b></label><input type="range" id="dip-amt" min="1000" max="20000" step="1000" value="${amount}"></div>` : ""}
     ${action === "coalition" ? `<div class="field"><label>合縱對象（共抗）</label><select id="dip-against">${others.map((o) => `<option value="${o.key}" ${o.key === against ? "selected" : ""}>${stateName(o.key)}</option>`).join("")}</select></div>` : ""}
     <div id="dip-result"></div>`;
   const wire = (el) => {
@@ -902,7 +902,7 @@ function openOfficer(officerId) {
     <div style="margin-top:10px">${o.traits.map((t) => `<span class="trait-tag" title="${esc(TRAITS[t]?.desc ?? "")}">${t}</span>`).join("") || '<span class="hint">無特技</span>'}</div>
     <div class="hint" style="margin-top:10px;line-height:1.8">${esc(o.bio)}</div>
     ${mine && o.status === "active" ? `<div class="cmd-row" style="margin-top:12px">
-      <button class="btn btn-sm" id="off-reward">褒賞（300金・忠+10）</button>
+      <button class="btn btn-sm" id="off-reward">褒賞（3000金・忠+10）</button>
       <button class="btn btn-sm" id="off-transfer">移動</button>
       <button class="btn btn-sm" id="off-general">任將軍</button>
       <button class="btn btn-sm" id="off-advisor">任謀士</button>
@@ -920,7 +920,7 @@ function openOfficer(officerId) {
   ui.modal.wire = (el) => {
     el.querySelector("#modal-cancel").addEventListener("click", closeModal);
     el.querySelector("#off-reward")?.addEventListener("click", () => {
-      const res = reward(ui.state, officerId, 300);
+      const res = reward(ui.state, officerId, 3000);
       el.querySelector("#off-result").innerHTML = res.ok ? `<div class="result-msg ok">忠誠+${res.gain}。</div>` : `<div class="result-msg no">${esc(res.reason)}</div>`;
       renderGame();
     });

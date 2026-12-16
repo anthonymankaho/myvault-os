@@ -581,19 +581,19 @@ export const POSITIONS = {
 // Troop types (兵種). attack/defense are combat multipliers; gold/food are the
 // recruitment cost per 1000 troops; terrain is a per-terrain combat multiplier.
 export const TROOP_TYPES = {
-  infantry: { id: "infantry", name: "步兵", en: "Infantry", attack: 1.0, defense: 1.0, gold: 120, food: 500, terrain: { plain: 1.0, mountain: 1.0, pass: 1.0, river: 0.9, forest: 1.0 }, desc: "正規步卒，攻守平衡，價廉。" },
-  cavalry: { id: "cavalry", name: "騎兵", en: "Cavalry", attack: 1.3, defense: 0.8, gold: 200, food: 650, terrain: { plain: 1.3, mountain: 0.7, pass: 0.75, river: 0.7, forest: 0.75 }, desc: "機動沖擊，平原加成；山地水鄉減效。趙胡服騎射。" },
-  crossbow: { id: "crossbow", name: "弩兵", en: "Crossbow", attack: 1.15, defense: 1.15, gold: 180, food: 550, terrain: { plain: 1.0, mountain: 1.1, pass: 1.25, river: 1.0, forest: 0.9 }, desc: "強弩遠射，守城關隘加成。韓弩聞於天下。" },
-  chariot: { id: "chariot", name: "車兵", en: "Chariot", attack: 1.25, defense: 0.9, gold: 240, food: 700, terrain: { plain: 1.35, mountain: 0.5, pass: 0.6, river: 0.5, forest: 0.5 }, desc: "春秋車戰主力，平原沖擊強，山地大減。" },
-  navy: { id: "navy", name: "水軍", en: "Navy", attack: 1.0, defense: 1.05, gold: 190, food: 600, terrain: { plain: 0.7, mountain: 0.5, pass: 0.6, river: 1.4, forest: 0.8 }, desc: "吳越水師，水鄉加成，陸戰減效。" },
-  elite: { id: "elite", name: "銳士", en: "Elite", attack: 1.35, defense: 1.25, gold: 320, food: 850, terrain: { plain: 1.1, mountain: 1.0, pass: 1.1, river: 0.9, forest: 1.0 }, desc: "精銳武卒（魏武卒、秦銳士、齊技擊），攻守俱強，價昂。" },
+  infantry: { id: "infantry", name: "步兵", en: "Infantry", attack: 1.0, defense: 1.0, gold: 1200, food: 5000, terrain: { plain: 1.0, mountain: 1.0, pass: 1.0, river: 0.9, forest: 1.0 }, desc: "正規步卒，攻守平衡，價廉。" },
+  cavalry: { id: "cavalry", name: "騎兵", en: "Cavalry", attack: 1.3, defense: 0.8, gold: 2000, food: 6500, terrain: { plain: 1.3, mountain: 0.7, pass: 0.75, river: 0.7, forest: 0.75 }, desc: "機動沖擊，平原加成；山地水鄉減效。趙胡服騎射。" },
+  crossbow: { id: "crossbow", name: "弩兵", en: "Crossbow", attack: 1.15, defense: 1.15, gold: 1800, food: 5500, terrain: { plain: 1.0, mountain: 1.1, pass: 1.25, river: 1.0, forest: 0.9 }, desc: "強弩遠射，守城關隘加成。韓弩聞於天下。" },
+  chariot: { id: "chariot", name: "車兵", en: "Chariot", attack: 1.25, defense: 0.9, gold: 2400, food: 7000, terrain: { plain: 1.35, mountain: 0.5, pass: 0.6, river: 0.5, forest: 0.5 }, desc: "春秋車戰主力，平原沖擊強，山地大減。" },
+  navy: { id: "navy", name: "水軍", en: "Navy", attack: 1.0, defense: 1.05, gold: 1900, food: 6000, terrain: { plain: 0.7, mountain: 0.5, pass: 0.6, river: 1.4, forest: 0.8 }, desc: "吳越水師，水鄉加成，陸戰減效。" },
+  elite: { id: "elite", name: "銳士", en: "Elite", attack: 1.35, defense: 1.25, gold: 3200, food: 8500, terrain: { plain: 1.1, mountain: 1.0, pass: 1.1, river: 0.9, forest: 1.0 }, desc: "精銳武卒（魏武卒、秦銳士、齊技擊），攻守俱強，價昂。" },
   // State-specific special troops (特殊兵種). `rating` = designer/user strength
   // grade; `states` restricts who may recruit them; mp/range feed the hex layer.
-  guard: { id: "guard", name: "近", en: "Royal Guards", rating: 9, states: ["zhou"], attack: 1.32, defense: 1.24, gold: 340, food: 900, mp: 3, range: 1, terrain: { plain: 1.1, mountain: 1.0, pass: 1.15, river: 0.9, forest: 1.0 }, desc: "周王室近衛（虎賁）。評級9，精銳護衛。" },
-  hu: { id: "hu", name: "胡", en: "Hu Cavalry", rating: 6, states: ["qin", "zhao"], attack: 1.22, defense: 0.85, gold: 220, food: 700, mp: 5, range: 1, terrain: { plain: 1.3, mountain: 0.7, pass: 0.75, river: 0.7, forest: 0.75 }, desc: "胡騎／胡服騎射。評級6，機動沖擊，平原強。" },
-  archer: { id: "archer", name: "射", en: "Archers", rating: 7, states: ["qin"], attack: 1.18, defense: 1.0, gold: 200, food: 600, mp: 2, range: 2, terrain: { plain: 1.0, mountain: 1.1, pass: 1.2, river: 1.0, forest: 0.9 }, desc: "秦射士。評級7，遠射（射程2）。" },
-  ge: { id: "ge", name: "戈", en: "Halberdiers", rating: 5, states: ["han", "wei", "qi"], attack: 1.0, defense: 1.12, gold: 150, food: 550, mp: 3, range: 1, terrain: { plain: 1.05, mountain: 1.0, pass: 1.1, river: 0.9, forest: 1.0 }, desc: "戈／戟兵。評級5，克騎守陣。" },
-  chu: { id: "chu", name: "卒", en: "Chu Levy", rating: 6, states: ["chu"], attack: 1.1, defense: 1.05, gold: 140, food: 520, mp: 3, range: 1, terrain: { plain: 1.0, mountain: 1.05, pass: 1.0, river: 1.15, forest: 1.1 }, desc: "楚卒／徒卒。評級6，水林善戰。" },
+  guard: { id: "guard", name: "近", en: "Royal Guards", rating: 9, states: ["zhou"], attack: 1.32, defense: 1.24, gold: 3400, food: 9000, mp: 3, range: 1, terrain: { plain: 1.1, mountain: 1.0, pass: 1.15, river: 0.9, forest: 1.0 }, desc: "周王室近衛（虎賁）。評級9，精銳護衛。" },
+  hu: { id: "hu", name: "胡", en: "Hu Cavalry", rating: 6, states: ["qin", "zhao"], attack: 1.22, defense: 0.85, gold: 2200, food: 7000, mp: 5, range: 1, terrain: { plain: 1.3, mountain: 0.7, pass: 0.75, river: 0.7, forest: 0.75 }, desc: "胡騎／胡服騎射。評級6，機動沖擊，平原強。" },
+  archer: { id: "archer", name: "射", en: "Archers", rating: 7, states: ["qin"], attack: 1.18, defense: 1.0, gold: 2000, food: 6000, mp: 2, range: 2, terrain: { plain: 1.0, mountain: 1.1, pass: 1.2, river: 1.0, forest: 0.9 }, desc: "秦射士。評級7，遠射（射程2）。" },
+  ge: { id: "ge", name: "戈", en: "Halberdiers", rating: 5, states: ["han", "wei", "qi"], attack: 1.0, defense: 1.12, gold: 1500, food: 5500, mp: 3, range: 1, terrain: { plain: 1.05, mountain: 1.0, pass: 1.1, river: 0.9, forest: 1.0 }, desc: "戈／戟兵。評級5，克騎守陣。" },
+  chu: { id: "chu", name: "卒", en: "Chu Levy", rating: 6, states: ["chu"], attack: 1.1, defense: 1.05, gold: 1400, food: 5200, mp: 3, range: 1, terrain: { plain: 1.0, mountain: 1.05, pass: 1.0, river: 1.15, forest: 1.1 }, desc: "楚卒／徒卒。評級6，水林善戰。" },
 };
 
 // Default troop composition per state (fractions, renormalized at build time).

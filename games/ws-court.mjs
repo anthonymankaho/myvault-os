@@ -23,16 +23,16 @@ export const INITIAL_RANKS = {
 
 // Court offices, highest first. slots=null means unlimited. fee in gold.
 export const OFFICES = [
-  { key: "chancellor", name: "相國", en: "Chancellor", bonus: 10, slots: 1, fee: 500 },
-  { key: "generalissimo", name: "上將軍", en: "Generalissimo", bonus: 9, slots: 1, fee: 450 },
-  { key: "shangqing", name: "上卿", en: "Senior Minister", bonus: 8, slots: 2, fee: 400 },
-  { key: "yaqing", name: "亞卿", en: "Vice Minister", bonus: 7, slots: 2, fee: 350 },
-  { key: "qing", name: "卿", en: "Minister", bonus: 6, slots: 3, fee: 300 },
-  { key: "wudafu", name: "五大夫", en: "Grandee 5th", bonus: 5, slots: 4, fee: 250 },
-  { key: "shangdafu", name: "上大夫", en: "Senior Grand Master", bonus: 4, slots: null, fee: 200 },
-  { key: "zhongdafu", name: "中大夫", en: "Middle Grand Master", bonus: 3, slots: null, fee: 150 },
-  { key: "xiadafu", name: "下大夫", en: "Junior Grand Master", bonus: 2, slots: null, fee: 120 },
-  { key: "langzhong", name: "郎中", en: "Court Gentleman", bonus: 1, slots: null, fee: 100 },
+  { key: "chancellor", name: "相國", en: "Chancellor", bonus: 10, slots: 1, fee: 5000 },
+  { key: "generalissimo", name: "上將軍", en: "Generalissimo", bonus: 9, slots: 1, fee: 4500 },
+  { key: "shangqing", name: "上卿", en: "Senior Minister", bonus: 8, slots: 2, fee: 4000 },
+  { key: "yaqing", name: "亞卿", en: "Vice Minister", bonus: 7, slots: 2, fee: 3500 },
+  { key: "qing", name: "卿", en: "Minister", bonus: 6, slots: 3, fee: 3000 },
+  { key: "wudafu", name: "五大夫", en: "Grandee 5th", bonus: 5, slots: 4, fee: 2500 },
+  { key: "shangdafu", name: "上大夫", en: "Senior Grand Master", bonus: 4, slots: null, fee: 2000 },
+  { key: "zhongdafu", name: "中大夫", en: "Middle Grand Master", bonus: 3, slots: null, fee: 1500 },
+  { key: "xiadafu", name: "下大夫", en: "Junior Grand Master", bonus: 2, slots: null, fee: 1200 },
+  { key: "langzhong", name: "郎中", en: "Court Gentleman", bonus: 1, slots: null, fee: 1000 },
 ];
 export const OFFICE_BY_KEY = Object.fromEntries(OFFICES.map((o) => [o.key, o]));
 
@@ -200,4 +200,29 @@ export function zhouCommand(state, cmd, targetKey) {
   }
 
   return { ok: false, reason: "未知天子令。" };
+}
+
+// ---------------------------------------------------------------------------
+// Command capacity (領兵上限): how many troops an officer may lead.
+// Rulers by rank (王20,000 → 侯12,000); office holders by grade (相國10,000 →
+// 郎中2,000); plain officers 5,000. An army's total cap = sum of its officers'.
+// ---------------------------------------------------------------------------
+export const RANK_CAP = { wang: 20000, gong: 16000, bo: 14000, hou: 12000 };
+export const DEFAULT_CAP = 5000;
+const OFFICE_CAP = {
+  chancellor: 10000, generalissimo: 9000, shangqing: 8000, yaqing: 7000,
+  qing: 6000, wudafu: 5000, shangdafu: 4000, zhongdafu: 3000, xiadafu: 2500, langzhong: 2000,
+};
+
+export function commandCap(state, officerId) {
+  const o = state.officers[officerId];
+  if (!o || o.status !== "active" || !o.state) return 0;
+  const st = state.states[o.state];
+  if (st?.ruler === officerId) return RANK_CAP[st.rank ?? "hou"] ?? DEFAULT_CAP;
+  if (o.office) return OFFICE_CAP[o.office] ?? DEFAULT_CAP;
+  return DEFAULT_CAP;
+}
+
+export function armyCap(state, officerIds) {
+  return officerIds.reduce((s, id) => s + commandCap(state, id), 0);
 }

@@ -42,8 +42,8 @@ test("OFFICES: 10 grades, bonuses 10 down to 1, slots and fees", () => {
   assert.equal(OFFICE_BY_KEY.qing.slots, 3);
   assert.equal(OFFICE_BY_KEY.wudafu.slots, 4);
   assert.equal(OFFICE_BY_KEY.shangdafu.slots, null);
-  assert.equal(OFFICE_BY_KEY.chancellor.fee, 500);
-  assert.equal(OFFICE_BY_KEY.langzhong.fee, 100);
+  assert.equal(OFFICE_BY_KEY.chancellor.fee, 5000);
+  assert.equal(OFFICE_BY_KEY.langzhong.fee, 1000);
 });
 
 test("officeName: Chu chancellor displays as 令尹", () => {
@@ -90,7 +90,7 @@ test("appointOffice adds bonus; dismiss restores exact base even at cap", () => 
   assert.equal(s.officers.baiqi.office, "generalissimo");
   assert.equal(s.officers.baiqi.stats.war, 100); // 98+9 capped
   assert.equal(s.officers.baiqi.stats.int, 99);  // 90+9
-  assert.equal(s.cities.xianyang.gold, before - 450);
+  assert.equal(s.cities.xianyang.gold, before - 4500);
   const dis = dismissOffice(s, "baiqi");
   assert.ok(dis.ok);
   assert.equal(s.officers.baiqi.office, null);
@@ -202,9 +202,9 @@ test("war flag: on at affinity<=10, off above 20 (hysteresis)", () => {
   const envoy = officersOf(s, "qin").find((o) => o.id !== s.states.qin.ruler && !o.acted);
   diplomacy(s, "breakAlliance", "qin", "wei", envoy.id); // -40 → -85, affinity 8
   assert.equal(rel.war, true);
-  for (const c of citiesOf(s, "qin")) c.gold = 9000;
+  for (const c of citiesOf(s, "qin")) c.gold = 90000;
   const envoy2 = officersOf(s, "qin").find((o) => o.id !== s.states.qin.ruler && !o.acted);
-  diplomacy(s, "gift", "qin", "wei", envoy2.id, { amount: 2000 }); // +80 → -5, affinity 48
+  diplomacy(s, "gift", "qin", "wei", envoy2.id, { amount: 20000 }); // +80 → -5, affinity 48
   assert.equal(rel.war, false);
 });
 
@@ -232,4 +232,33 @@ test("AI auto-appoints offices during its turn", () => {
   startPlayerPhase(s);
   const after = officersOf(s, "wei").filter((o) => o.office).length;
   assert.ok(after > before, `wei offices ${before} -> ${after}`);
+});
+
+// ---- Command capacity (領兵上限) ----
+import { commandCap, armyCap, RANK_CAP, DEFAULT_CAP } from "../games/ws-court.mjs";
+import { moveArmy } from "../games/ws-engine.mjs";
+
+test("commandCap: rank for ruler, office grade for holders, 5000 plain", () => {
+  const s = mk();
+  assert.equal(commandCap(s, s.states.qin.ruler), RANK_CAP.bo); // 14000
+  assert.equal(commandCap(s, "baiqi"), 9000); // generalissimo
+  const plain = officersOf(s, "qin").find((o) => !o.office && o.id !== s.states.qin.ruler);
+  assert.equal(commandCap(s, plain.id), DEFAULT_CAP);
+});
+
+test("moveArmy clamps troops to sum of officer caps", () => {
+  const s = mk();
+  const cmd = officersOf(s, "qin").find((o) => o.location === "xianyang" && o.office === "generalissimo");
+  const vice = officersOf(s, "qin").find((o) => o.location === "xianyang" && o.office === "shangqing");
+  const res = moveArmy(s, "xianyang", "yong", 30000, cmd.id, vice ? [vice.id] : [], null);
+  assert.ok(res.ok, res.reason);
+  const army = s.armies.find((a) => a.id === res.armyId);
+  const cap = armyCap(s, [cmd.id, ...(vice ? [vice.id] : [])]);
+  assert.ok(army.troops <= cap && army.troops >= cap - 5, `troops ${army.troops} vs cap ${cap} (comp rounding)`);
+});
+
+test("economy x10: capital reserves and recruit costs scaled", () => {
+  const s = mk();
+  assert.equal(s.cities.xianyang.gold, 60000); // override 6000 x10
+  assert.ok(s.cities.xianyang.population >= 3000000);
 });

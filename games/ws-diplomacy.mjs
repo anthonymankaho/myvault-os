@@ -70,10 +70,10 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
 
   switch (action) {
     case "gift": {
-      const amount = clamp(round(options.amount ?? 300), 100, 2000);
+      const amount = clamp(round(options.amount ?? 3000), 1000, 20000);
       if (!city || city.gold < amount) return { ok: false, reason: "金錢不足。" };
       city.gold -= amount;
-      const delta = round((amount / 25) * dipMult);
+      const delta = round((amount / 250) * dipMult);
       adjustRelation(state, fromKey, toKey, delta);
       return finish(true, `贈${amount}金，關係+${delta}。`);
     }
@@ -91,7 +91,7 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
     case "trade": {
       if (r.value < 0) return finish(false, "關係不佳，不通商。");
       r.trade = true;
-      const gold = round(200 * dipMult);
+      const gold = round(2000 * dipMult);
       if (city) city.gold += gold;
       adjustRelation(state, fromKey, toKey, 8);
       return finish(true, `通商，得${gold}金，關係+8。`);
@@ -112,7 +112,7 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
     case "threaten": {
       adjustRelation(state, fromKey, toKey, -15);
       if (ratio > 1.6 && chance(state, clamp(0.3 + (ratio - 1) / 3, 0.1, 0.85))) {
-        const tribute = round(300 * ratio);
+        const tribute = round(3000 * ratio);
         const toCity = citiesOf(state, toKey)[0];
         if (toCity) toCity.gold = Math.max(0, toCity.gold - tribute);
         if (city) city.gold += tribute;
@@ -151,7 +151,7 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
         to.vassalOf = fromKey;
         r.nap = true; r.war = false;
         adjustRelation(state, fromKey, toKey, 40);
-        const tribute = round(500 * ratio);
+        const tribute = round(5000 * ratio);
         const toCity = citiesOf(state, toKey)[0];
         if (toCity) toCity.gold = Math.max(0, toCity.gold - tribute);
         if (city) city.gold += tribute;
@@ -171,6 +171,6 @@ export function aiDiplomacy(state, key, api) {
   const others = Object.values(state.states).filter((s) => s.alive && s.key !== key);
   const target = others.sort((a, b) => (state.states[key].relations[a.key]?.value ?? 0) - (state.states[key].relations[b.key]?.value ?? 0))[0];
   if (!target) return [];
-  const res = proposeDiplomacy(state, "gift", key, target.key, officer.id, { amount: 300 });
+  const res = proposeDiplomacy(state, "gift", key, target.key, officer.id, { amount: 3000 });
   return res.ok ? [`${state.states[key].name}贈禮${target.name}`] : [];
 }

@@ -65,7 +65,7 @@ function candidates(state, key, city, officer, ctx) {
   const pers = ctx.pers;
   const border = ctx.border;
   const foodNeed = city.food < city.troops * 2.5;
-  const goldNeed = city.gold < 800;
+  const goldNeed = city.gold < 8000;
 
   const dev = (type, stat, base) => {
     let score = base + stat / 8;
@@ -74,9 +74,9 @@ function candidates(state, key, city, officer, ctx) {
     if (type === "order" && city.order < 50) score += 35;
     if (type === "defense" && border && city.defense < 60) score += 30;
     if (type === "train" && city.training < 60) score += 18;
-    if (type === "recruit" && ctx.troopShort && city.gold > 600 && city.food > city.troops) score += 28;
+    if (type === "recruit" && ctx.troopShort && city.gold > 6000 && city.food > city.troops) score += 28;
     score *= pers.develop;
-    if (city.gold < 300 && type !== "recruit" && type !== "order") score -= 40;
+    if (city.gold < 3000 && type !== "recruit" && type !== "order") score -= 40;
     out.push({ type: "develop", arg: type, score, officer: officer.id, city: city.id });
   };
   dev("agriculture", s.pol, 10);
@@ -92,7 +92,7 @@ function candidates(state, key, city, officer, ctx) {
   if (free.length) {
     out.push({ type: "recruitOfficer", target: free[0].id, score: 30 + s.cha / 6, officer: officer.id, city: city.id });
     out.push({ type: "search", score: 12 + s.cha / 10, officer: officer.id, city: city.id });
-  } else if (s.cha > 65 && city.gold > 300) {
+  } else if (s.cha > 65 && city.gold > 3000) {
     out.push({ type: "search", score: 8 + s.cha / 12, officer: officer.id, city: city.id });
   }
   return out;
@@ -195,7 +195,7 @@ export function runAiTurn(state, key, api) {
       if (officer.id === st.ruler && city.tier === "capital") {
         // ruler governs; occasionally reward low-loyalty officers
         const low = officersOf(state, key).filter((o) => o.loyalty < 55 && o.id !== st.ruler).sort((a, b) => a.loyalty - b.loyalty)[0];
-        if (low && city.gold > 500) { api.reward(low.id, 300); actions.push(`${st.name}：褒賞${low.name}`); officer.acted = true; continue; }
+        if (low && city.gold > 5000) { api.reward(low.id, 3000); actions.push(`${st.name}：褒賞${low.name}`); officer.acted = true; continue; }
       }
       const cands = candidates(state, key, city, officer, ctx).sort((a, b) => b.score - a.score);
       const best = cands[0];
@@ -206,7 +206,7 @@ export function runAiTurn(state, key, api) {
         res = api.develop(best.city, best.arg, best.officer, troopType);
       }
       else if (best.type === "search") res = api.search(best.city, best.officer);
-      else if (best.type === "recruitOfficer") res = api.recruitOfficer(best.city, best.target, best.officer, 100);
+      else if (best.type === "recruitOfficer") res = api.recruitOfficer(best.city, best.target, best.officer, 1000);
       if (res?.ok) {
         officer.acted = true;
         if (best.type === "develop") actions.push(`${st.name}：${officer.name}${best.arg}於${city.name}`);
@@ -222,7 +222,7 @@ export function runAiTurn(state, key, api) {
   actions.push(...dip);
 
   // 5) tax policy: high if gold-short and order healthy, else normal
-  if (t.gold < t.cities * 600 && citiesOf(state, key).every((c) => c.order > 60)) api.setTaxRate(key, "high");
+  if (t.gold < t.cities * 6000 && citiesOf(state, key).every((c) => c.order > 60)) api.setTaxRate(key, "high");
   else if (st.taxRate === "high" && citiesOf(state, key).some((c) => c.order < 45)) api.setTaxRate(key, "normal");
 
   return actions;
@@ -243,7 +243,7 @@ function aiDiplomacy(state, key, api) {
   // improve relations with a non-hostile strong state, or gift to avoid war
   const target = threats.find((x) => x.rel < 20 && x.rel > -50) ?? strongest;
   if (target && chance(state, 0.4)) {
-    const res = api.diplomacy("gift", key, target.s.key, dipOfficer.id, { amount: 300 });
+    const res = api.diplomacy("gift", key, target.s.key, dipOfficer.id, { amount: 3000 });
     if (res?.ok) { actions.push(`${st.name}：贈禮${target.s.name}`); dipOfficer.acted = true; }
   }
   // ally against strongest if weak

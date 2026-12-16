@@ -9,7 +9,7 @@ import { createBattle, autoResolveBattle, finalizeBattle } from "./ws-battle.mjs
 import { runAiTurn } from "./ws-ai.mjs";
 import { checkScriptedEvents, checkBattleEvents, rollRandomEvents, applyEventEffects } from "./ws-events.mjs";
 import { proposeDiplomacy, aiDiplomacy } from "./ws-diplomacy.mjs";
-import { INITIAL_RANKS, refreshStats, seedCourt, appointOffice } from "./ws-court.mjs";
+import { INITIAL_RANKS, refreshStats, seedCourt, appointOffice, armyCap } from "./ws-court.mjs";
 
 export const DIFFICULTIES = {
   easy: { name: "輕鬆", en: "Easy", aiResource: 0.85, aiAggression: 0.8, playerBonus: 1.15 },
@@ -200,13 +200,13 @@ function spend(city, gold, food) {
 // Domestic affairs. Each: cost → officer → formula → result → side effect.
 // ---------------------------------------------------------------------------
 export const DOMESTIC = {
-  agriculture: { name: "開墾", en: "Farm", gold: 250, food: 0, desc: "農業+。政治影響。" },
-  commerce: { name: "商業", en: "Trade", gold: 250, food: 0, desc: "商業+。政治影響。" },
-  defense: { name: "城防", en: "Fortify", gold: 300, food: 0, desc: "城防+。政治影響，築城×1.5。" },
-  order: { name: "治安", en: "Order", gold: 150, food: 0, desc: "治安+。政治、魅力影響。" },
-  train: { name: "訓練", en: "Drill", gold: 200, food: 500, desc: "訓練+。統率、武力影響，兵家×1.5。" },
+  agriculture: { name: "開墾", en: "Farm", gold: 2500, food: 0, desc: "農業+。政治影響。" },
+  commerce: { name: "商業", en: "Trade", gold: 2500, food: 0, desc: "商業+。政治影響。" },
+  defense: { name: "城防", en: "Fortify", gold: 3000, food: 0, desc: "城防+。政治影響，築城×1.5。" },
+  order: { name: "治安", en: "Order", gold: 1500, food: 0, desc: "治安+。政治、魅力影響。" },
+  train: { name: "訓練", en: "Drill", gold: 2000, food: 5000, desc: "訓練+。統率、武力影響，兵家×1.5。" },
   recruit: { name: "徵兵", en: "Recruit", gold: 0, food: 0, desc: "兵力+。魅力影響；耗金糧、降人口治安。" },
-  relief: { name: "賑濟", en: "Relief", gold: 0, food: 2000, desc: "治安+、民心+。耗糧。" },
+  relief: { name: "賑濟", en: "Relief", gold: 0, food: 20000, desc: "治安+、民心+。耗糧。" },
 };
 
 // Maximum sustainable garrison = 20% of city population. Recruitment cannot
@@ -338,7 +338,7 @@ export function search(state, cityId, officerId) {
   const check = requireOfficer(state, officerId, cityId);
   if (!check.ok) return check;
   const officer = check.officer;
-  if (!spend(city, 100, 0)) return { ok: false, reason: "金錢不足。" };
+  if (!spend(city, 1000, 0)) return { ok: false, reason: "金錢不足。" };
   officer.acted = true;
   const free = freeOfficersInCity(state, cityId);
   const bonus = traitMult(officer, "recruit");
@@ -395,7 +395,7 @@ export function recruitOfficer(state, cityId, targetId, officerId, gift = 0) {
     target.state = city.state;
     target.office = null;
     refreshStats(state, target);
-    target.loyalty = clamp(55 + gift / 30 + officer.stats.cha / 10, 40, 90);
+    target.loyalty = clamp(55 + gift / 300 + officer.stats.cha / 10, 40, 90);
     target.position = null;
     if (!city.officers.includes(targetId)) city.officers.push(targetId);
     log(state, `${city.name}：${officer.name}成功登用${target.name}！`, "personnel");
@@ -405,14 +405,14 @@ export function recruitOfficer(state, cityId, targetId, officerId, gift = 0) {
   return { ok: true, recruited: false };
 }
 
-export function reward(state, officerId, amount = 300) {
+export function reward(state, officerId, amount = 3000) {
   const officer = state.officers[officerId];
   if (!officer || officer.state !== state.playerState) return { ok: false, reason: "非己方武將。" };
   const city = state.cities[officer.location];
   const mult = officer.traits.includes("貪婪") ? 1.5 : 1;
   const cost = round(amount * mult);
   if (!city || !spend(city, cost, 0)) return { ok: false, reason: "金錢不足。" };
-  const gain = round(10 * (amount / 300));
+  const gain = round(10 * (amount / 3000));
   officer.loyalty = clamp(officer.loyalty + gain, 0, 100);
   log(state, `${officer.name}受褒賞${cost}金，忠誠+${gain}。`, "personnel");
   return { ok: true, gain };
@@ -467,7 +467,9 @@ export function moveArmy(state, fromId, toId, troops, commanderId, officerIds = 
   if (!commander || commander.location !== fromId || commander.status !== "active") return { ok: false, reason: "須指派城中武將為指揮。" };
   if (commander.acted) return { ok: false, reason: "指揮本回合已行動。" };
   troops = clamp(round(troops), 0, from.troops - 500);
-  if (troops < 1000) return { ok: false, reason: "兵力須≥1000（留500守城）。" };
+  const capM = armyCap(state, [commanderId, ...officerIds]);
+  troops = Math.min(troops, capM); // 領兵上限：爵位/官位/無官5000
+  if (troops < 1000) return { ok: false, reason: "兵力須≥1000（留500守城；領兵上限不足）。" };
   const carried = food != null ? clamp(round(food), 0, from.food) : round(troops * 0.15);
   if (from.food < carried) return { ok: false, reason: "糧草不足。" };
   const slice = takeTroops(from, troops); from.food -= carried;
@@ -502,7 +504,9 @@ export function attack(state, fromId, targetId, troops, commanderId, officerIds 
   if (!commander || commander.location !== fromId || commander.status !== "active") return { ok: false, reason: "須指派城中武將為主帥。" };
   if (commander.acted) return { ok: false, reason: "主帥本回合已行動。" };
   troops = clamp(round(troops), 0, from.troops - 500);
-  if (troops < 1000) return { ok: false, reason: "兵力須≥1000。" };
+  const capA = armyCap(state, [commanderId, ...officerIds]);
+  troops = Math.min(troops, capA); // 領兵上限：爵位/官位/無官5000
+  if (troops < 1000) return { ok: false, reason: "兵力須≥1000（領兵上限不足）。" };
   const carried = food != null ? clamp(round(food), 0, from.food) : round(troops * 0.12);
   if (from.food < carried) return { ok: false, reason: "糧草不足。" };
   const slice = takeTroops(from, troops); from.food -= carried;
@@ -521,9 +525,9 @@ export function attack(state, fromId, targetId, troops, commanderId, officerIds 
 // Intelligence
 // ---------------------------------------------------------------------------
 export const STRATAGEMS = {
-  rumor: { name: "流言", en: "Rumor", gold: 200, desc: "敵城治安-、武將忠誠-。" },
-  sabotage: { name: "破壞", en: "Sabotage", gold: 300, desc: "相鄰敵城城防-。" },
-  discord: { name: "離間", en: "Discord", gold: 350, desc: "敵武將忠誠-。" },
+  rumor: { name: "流言", en: "Rumor", gold: 2000, desc: "敵城治安-、武將忠誠-。" },
+  sabotage: { name: "破壞", en: "Sabotage", gold: 3000, desc: "相鄰敵城城防-。" },
+  discord: { name: "離間", en: "Discord", gold: 3500, desc: "敵武將忠誠-。" },
 };
 
 export function stratagem(state, cityId, officerId, type, targetCityId, targetOfficerId = null) {
@@ -641,7 +645,7 @@ export function applyTribute(state) {
     const vCap = citiesOf(state, st.key)[0];
     const oCap = citiesOf(state, st.vassalOf).find((c) => c.tier === "capital") ?? citiesOf(state, st.vassalOf)[0];
     if (vCap && oCap) {
-      const tribute = Math.min(200, vCap.gold);
+      const tribute = Math.min(2000, vCap.gold);
       vCap.gold -= tribute; oCap.gold += tribute;
     }
   }
@@ -658,8 +662,8 @@ function upkeep(state) {
     const diff = DIFFICULTIES[state.difficulty];
     const aiMult = city.state === state.playerState ? diff.playerBonus : diff.aiResource;
 
-    const goldIncome = round(city.commerce * 6 * tax * (0.5 + city.order / 200) * govBonus * aiMult);
-    const foodIncome = round(city.agriculture * 11 * SEASON_FOOD[season] * govBonus * aiMult);
+    const goldIncome = round(city.commerce * 60 * tax * (0.5 + city.order / 200) * govBonus * aiMult);
+    const foodIncome = round(city.agriculture * 110 * SEASON_FOOD[season] * govBonus * aiMult);
     city.gold += goldIncome;
     city.food += foodIncome;
 

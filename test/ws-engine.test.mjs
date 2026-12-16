@@ -54,9 +54,9 @@ test("recruit raises troops and lowers population", () => {
 test("recruitment never exceeds 20% of population", () => {
   const state = createGame("changping", "qin", "normal", 999);
   const city = state.cities.xianyang;
-  city.gold = 1000000; city.food = 2000000;
+  city.gold = 10000000; city.food = 20000000;
   const off = officersOf(state, "qin").find((o) => o.location === "xianyang" && o.status === "active");
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 200; i++) {
     off.acted = false;
     develop(state, "xianyang", "recruit", off.id);
     assert.ok(city.troops <= troopCap(city) + 1, `turn ${i}: troops ${city.troops} > cap ${troopCap(city)}`);
@@ -174,10 +174,10 @@ test("vassal pays tribute to its overlord each upkeep", () => {
   state.states.zhao.vassalOf = "qin";
   const vCap = citiesOf(state, "zhao")[0];
   const oCap = citiesOf(state, "qin").find((c) => c.tier === "capital");
-  vCap.gold = 1000; oCap.gold = 1000;
+  vCap.gold = 10000; oCap.gold = 10000;
   applyTribute(state);
-  assert.equal(vCap.gold, 800);
-  assert.equal(oCap.gold, 1200);
+  assert.equal(vCap.gold, 8000);
+  assert.equal(oCap.gold, 12000);
 });
 
 test("284 scenario: Yue Yi breaks Qi then Tian Dan restores it (city transfers)", () => {
