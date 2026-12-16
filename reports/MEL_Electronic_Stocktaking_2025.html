@@ -303,8 +303,16 @@ function renderOcr() {
       line.append(sel, t, q); right.appendChild(line);
     });
     const acts = document.createElement('div'); acts.style.cssText = 'display:flex;gap:8px;margin-top:6px';
+    const oversize = /2 MB|413/.test(p.pageError || '');
     const rt = document.createElement('button'); rt.dataset.testid = 'ocr-retry-' + (pi + 1); rt.textContent = 'Retry 200 DPI 重試';
-    rt.hidden = !(ocrBlocking(p) && !p.rejected);
+    rt.hidden = !(ocrBlocking(p) && !p.rejected && !oversize);
+    const sm = document.createElement('button'); sm.dataset.testid = 'ocr-small-' + (pi + 1); sm.textContent = 'Retry smaller 100 DPI 縮細重試';
+    sm.hidden = !(ocrBlocking(p) && !p.rejected && oversize);
+    sm.addEventListener('click', async () => {
+      const img = await ocrRender(ocr.handles[pi + 1], 100 / 72);
+      let e3; try { e3 = await ocrFetchPage(p.label, img); } catch (err) { e3 = { path: 'error', rows: [], dec: [], pageError: err.message, truncated: false }; }
+      e3.img = img; e3.label = p.label; ocr.pages[pi] = e3; renderOcr();
+    });
     rt.addEventListener('click', async () => {
       const img = await ocrRender(ocr.handles[pi + 1], 200 / 72);
       let e2; try { e2 = await ocrFetchPage(p.label, img); } catch (err) { e2 = { path: 'error', rows: [], dec: [], pageError: err.message, truncated: false }; }
@@ -313,7 +321,7 @@ function renderOcr() {
     const rj = document.createElement('button'); rj.dataset.testid = 'ocr-reject-' + (pi + 1); rj.textContent = 'Reject page 拒絕此頁';
     rj.hidden = !(ocrBlocking(p) && !p.rejected);
     rj.addEventListener('click', () => { p.rejected = true; renderOcr(); });
-    acts.append(rt, rj); right.appendChild(acts);
+    acts.append(rt, sm, rj); right.appendChild(acts);
     wrap.appendChild(right); sec.appendChild(wrap); box.appendChild(sec);
   });
   updateOcrApply();
