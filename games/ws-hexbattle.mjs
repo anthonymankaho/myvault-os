@@ -283,13 +283,95 @@ export function hexAttack(state, hb, u, target) {
     u.morale = clamp(u.morale - round(cd / Math.max(1, u.troops + cd) * 25) - 2, 0, 100);
     hb.log.push(`${nameOf(state, target)}反擊，殺${cd}。`);
   }
-  // duel between commanders
-  if (u.isCmd && target.isCmd && aOff && dOff && aOff.stats.war > 80 && dOff.stats.war > 80 && chance(state, 0.2)) {
-    if (aOff.stats.war * jitter(state, 0.2) > dOff.stats.war * jitter(state, 0.2)) { target.morale = clamp(target.morale - 12, 0, 100); hb.log.push(`單挑！${aOff.name}勝${dOff.name}。`); }
-    else { u.morale = clamp(u.morale - 12, 0, 100); hb.log.push(`單挑！${dOff.name}勝${aOff.name}。`); }
-  }
   if (target.troops <= 0) hb.log.push(`${nameOf(state, target)}潰滅。`);
   if (u.troops <= 0) hb.log.push(`${nameOf(state, u)}潰滅。`);
+  syncAggregates(state, hb);
+  checkConclusion(state, hb);
+  return hb;
+}
+
+// ---- Interactive duels (單挑): stance triangle 猛攻>佯攻>固守>猛攻 ----
+export const DUEL_STANCES = {
+  fierce: { name: "猛攻", desc: "剋佯攻，被固守剋。" },
+  feint: { name: "佯攻", desc: "剋固守，被猛攻剋。" },
+  guard: { name: "固守", desc: "剋猛攻，被佯攻剋。" },
+};
+export function stanceBeats(a, b) {
+  return (a === "fierce" && b === "feint") || (a === "feint" && b === "guard") || (a === "guard" && b === "fierce");
+}
+
+export function startDuel(state, hb, u, target) {
+  if (hb.duel) return { ok: false, reason: "單挑進行中。" };
+  if (hb.phase !== "player") return { ok: false, reason: "非戰鬥階段。" };
+  const ao = u.officerId ? state.officers[u.officerId] : null;
+  const doff = target.officerId ? state.officers[target.officerId] : null;
+  if (!ao || !doff) return { ok: false, reason: "須雙方主將在场。" };
+  if (unitStats(state, u).war <= 70 || unitStats(state, target).war <= 70) return { ok: false, reason: "武力須>70方可單挑。" };
+  if (hexDist(u.c, u.r, target.c, target.r) > 1) return { ok: false, reason: "須相鄰部隊。" };
+  hb.duel = { aId: u.id, dId: target.id, round: 1, aHP: 100, dHP: 100, log: [], done: false, winner: null, ko: false };
+  hb.log.push(`單挑！${ao.name}對${doff.name}，三回合決勝。`);
+  return { ok: true };
+}
+
+export function computeDuelRound(state, hb, aPick, dPick) {
+  const D = hb.duel;
+  if (!D || D.done) return hb;
+  const a = hb.units.find((u) => u.id === D.aId), d = hb.units.find((u) => u.id === D.dId);
+  const baseA = 25 + round(unitStats(state, a).war / 4);
+  const baseD = 25 + round(unitStats(state, d).war / 4);
+  let toD, toA;
+  if (stanceBeats(aPick, dPick)) { toD = baseA * jitter(state, 0.15); toA = baseD * 0.4 * jitter(state, 0.15); }
+  else if (stanceBeats(dPick, aPick)) { toA = baseD * jitter(state, 0.15); toD = baseA * 0.4 * jitter(state, 0.15); }
+  else { toD = baseA * 0.6 * jitter(state, 0.15); toA = baseD * 0.6 * jitter(state, 0.15); }
+  D.dHP = round(D.dHP - toD); D.aHP = round(D.aHP - toA);
+  D.log.push(`第${D.round}回合：${DUEL_STANCES[aPick].name}對${DUEL_STANCES[dPick].name}。攻將HP${Math.max(0, D.aHP)}・守將HP${Math.max(0, D.dHP)}。`);
+  const rout = (unit) => {
+    unit.troops = 0;
+    if (unit.officerId && state.officers[unit.officerId]) state.officers[unit.officerId].wounded = 3;
+    for (const x of hb.units.filter((y) => y.side === unit.side)) x.morale = clamp(x.morale - 10, 0, 100);
+  };
+  if (D.aHP <= 0 || D.dHP <= 0) {
+    D.done = true; D.ko = true;
+    if (D.aHP <= 0 && D.dHP <= 0) { D.winner = "draw"; rout(a); rout(d); D.log.push("雙雙落馬，兩軍奪氣！"); }
+    else {
+      D.winner = D.dHP <= 0 ? "a" : "d";
+      const loser = D.winner === "a" ? d : a, winner = D.winner === "a" ? a : d;
+      rout(loser);
+      winner.morale = clamp(winner.morale + 8, 0, 100);
+      D.log.push(`${nameOf(state, loser)}主將落馬，部隊潰滅！`);
+    }
+  } else if (D.round >= 3) {
+    D.done = true;
+    D.winner = D.aHP === D.dHP ? "draw" : (D.aHP > D.dHP ? "a" : "d");
+    if (D.winner === "draw") { a.morale = clamp(a.morale - 6, 0, 100); d.morale = clamp(d.morale - 6, 0, 100); D.log.push("三回合不分勝負。"); }
+    else {
+      const loser = D.winner === "a" ? d : a;
+      loser.morale = clamp(loser.morale - 12, 0, 100);
+      if (loser.officerId && state.officers[loser.officerId]) state.officers[loser.officerId].wounded = Math.max(1, state.officers[loser.officerId].wounded);
+      D.log.push(`${nameOf(state, loser)}力怯敗退，士氣-12。`);
+    }
+  } else D.round += 1;
+  syncAggregates(state, hb);
+  checkConclusion(state, hb);
+  return hb;
+}
+
+export function duelRound(state, hb, pick) {
+  const D = hb.duel;
+  if (!D || D.done) return hb;
+  const aSide = hb.units.find((u) => u.id === D.aId)?.side;
+  const playerIsA = aSide === hb.playerSide;
+  const aiUnit = hb.units.find((u) => u.id === (playerIsA ? D.dId : D.aId));
+  const pers = state.officers[aiUnit?.officerId]?.personality ?? "cautious";
+  const r = nextRoll(state);
+  const aiPick = pers === "bold" ? (r < 0.6 ? "fierce" : r < 0.8 ? "feint" : "guard")
+    : pers === "cautious" ? (r < 0.5 ? "guard" : r < 0.8 ? "feint" : "fierce")
+    : (r < 0.34 ? "fierce" : r < 0.67 ? "feint" : "guard");
+  return computeDuelRound(state, hb, playerIsA ? pick : aiPick, playerIsA ? aiPick : pick);
+}
+
+export function finishDuel(state, hb) {
+  hb.duel = null;
   syncAggregates(state, hb);
   checkConclusion(state, hb);
   return hb;
@@ -298,6 +380,11 @@ export function hexAttack(state, hb, u, target) {
 export function hexAiPhase(state, hb, side) {
   for (const u of hb.units.filter((x) => x.side === side && x.troops > 0)) {
     if (hb.concluded) break;
+    // AI may challenge an adjacent player commander to a duel
+    if (!hb.duel && u.officerId && chance(state, 0.1)) {
+      const foe = hb.units.find((x) => x.side !== side && x.troops > 0 && x.officerId && hexDist(u.c, u.r, x.c, x.r) <= 1);
+      if (foe && unitStats(state, u).war > 80 && unitStats(state, foe).war > 80 && startDuel(state, hb, u, foe).ok) return hb;
+    }
     const targets = hexAttackTargets(state, hb, u);
     if (targets.length) {
       const best = targets.sort((a, b) => (a.fort ? 1 : 0) - (b.fort ? 1 : 0) || (a.troops ?? 0) - (b.troops ?? 0))[0];
@@ -316,6 +403,8 @@ export function hexAiPhase(state, hb, side) {
 }
 
 export function hexEndPlayerPhase(state, hb) {
+  if (hb.duel && !hb.duel.done) return hb; // duel must resolve first
+  if (hb.phase === "council") return hb;
   const enemySide = hb.playerSide === "att" ? "def" : "att";
   hexAiPhase(state, hb, enemySide);
   if (hb.concluded) { syncAggregates(state, hb); return hb; }

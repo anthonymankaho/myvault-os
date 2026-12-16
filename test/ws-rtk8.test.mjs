@@ -101,3 +101,70 @@ test("councilStart applies policy and opens player phase", () => {
   const defMoraleAfter = hb.units.filter((u) => u.side === "def").map((u) => u.morale);
   assert.ok(defMoraleAfter.every((m, i) => m === defMoraleBefore[i] - 8));
 });
+
+// ---- Task 3: interactive duels (單挑) ----
+import { startDuel, computeDuelRound, duelRound, finishDuel, stanceBeats, DUEL_STANCES } from "../games/ws-hexbattle.mjs";
+
+function duelFixture() {
+  const f = fixture();
+  const { s, hb } = f;
+  councilStart(s, hb, "assault");
+  for (const id of ["t0", "t1"]) { s.officers[id].stats.war = 90; s.officers[id].baseStats.war = 90; }
+  const a = hb.units.find((u) => u.side === "att" && u.officerId === "t0");
+  const d = hb.units.find((u) => u.side === "def" && u.officerId);
+  s.officers[d.officerId].stats.war = 90;
+  a.c = 5; a.r = 4; d.c = 6; d.r = 4;
+  return { ...f, a, d };
+}
+
+test("duel gate: needs adjacent mains with war>70", () => {
+  const { s, hb, a, d } = duelFixture();
+  assert.ok(startDuel(s, hb, a, d).ok);
+  assert.ok(hb.duel);
+  const far = hb.units.find((u) => u.side === "def" && u.id !== d.id);
+  hb.duel = null;
+  if (far) { far.c = 12; far.r = 0; assert.equal(startDuel(s, hb, a, far).ok, false); }
+});
+
+test("stance matrix: 猛攻>佯攻>固守>猛攻", () => {
+  assert.equal(stanceBeats("fierce", "feint"), true);
+  assert.equal(stanceBeats("feint", "guard"), true);
+  assert.equal(stanceBeats("guard", "fierce"), true);
+  assert.equal(stanceBeats("fierce", "guard"), false);
+  assert.equal(stanceBeats("feint", "fierce"), false);
+  assert.equal(Object.keys(DUEL_STANCES).length, 3);
+});
+
+test("duel round damages HP by stance; KO routs the loser unit", () => {
+  const { s, hb, a, d } = duelFixture();
+  startDuel(s, hb, a, d);
+  hb.duel.dHP = 10;
+  computeDuelRound(s, hb, "fierce", "feint"); // a wins stance, d HP 10 - dmg <= 0
+  assert.ok(hb.duel.done);
+  assert.equal(hb.duel.winner, "a");
+  assert.equal(d.troops, 0);
+  assert.equal(s.officers[d.officerId].wounded, 3);
+});
+
+test("three rounds without KO: higher HP wins, loser morale -12 wounded 1", () => {
+  const { s, hb, a, d } = duelFixture();
+  startDuel(s, hb, a, d);
+  hb.duel.round = 3; hb.duel.aHP = 60; hb.duel.dHP = 40;
+  computeDuelRound(s, hb, "guard", "guard"); // tie stance, both take 60%: a 60-? d 40-?
+  assert.ok(hb.duel.done);
+  const winnerUnit = hb.duel.winner === "a" ? a : d;
+  const loserUnit = hb.duel.winner === "a" ? d : a;
+  assert.ok(hb.duel.aHP !== hb.duel.dHP);
+  assert.equal(s.officers[loserUnit.officerId].wounded, 1);
+  assert.ok(winnerUnit.troops > 0);
+});
+
+test("duelRound + finishDuel cycle returns to player phase", () => {
+  const { s, hb, a, d } = duelFixture();
+  startDuel(s, hb, a, d);
+  for (let i = 0; i < 4 && !hb.duel.done; i++) duelRound(s, hb, "fierce");
+  assert.ok(hb.duel.done);
+  finishDuel(s, hb);
+  assert.equal(hb.duel, null);
+  assert.equal(hb.phase, "player");
+});
