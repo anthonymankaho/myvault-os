@@ -71,3 +71,33 @@ test("anonymous units when a side has no officers", () => {
   assert.ok(def.length > 0);
   assert.ok(def.every((u) => u.officerId === null || u.officerId === undefined));
 });
+// ---- Task 2: council (軍議) ----
+import { councilDeploy, councilStart, COUNCIL_ZONES } from "../games/ws-hexbattle.mjs";
+
+test("council phase: player battles start in council with deployment zones", () => {
+  const { hb } = fixture();
+  assert.equal(hb.phase, "council");
+  assert.ok(COUNCIL_ZONES.att && COUNCIL_ZONES.def);
+});
+
+test("councilDeploy moves own unit inside zone, rejects outside/occupied/enemy", () => {
+  const { s, hb } = fixture();
+  const u = hb.units.find((x) => x.side === "att" && x.type === "infantry");
+  assert.ok(councilDeploy(s, hb, u, 1, 5).ok);
+  assert.equal(u.c, 1); assert.equal(u.r, 5);
+  assert.equal(councilDeploy(s, hb, u, 5, 5).ok, false); // outside att zone
+  const other = hb.units.find((x) => x.side === "att" && x.id !== u.id);
+  assert.equal(councilDeploy(s, hb, u, other.c, other.r).ok, false); // occupied
+  const enemy = hb.units.find((x) => x.side === "def");
+  assert.equal(councilDeploy(s, hb, enemy, 1, 6).ok, false); // enemy unit
+});
+
+test("councilStart applies policy and opens player phase", () => {
+  const { s, hb } = fixture();
+  const defMoraleBefore = hb.units.filter((u) => u.side === "def").map((u) => u.morale);
+  assert.ok(councilStart(s, hb, "stratagem").ok);
+  assert.equal(hb.phase, "player");
+  assert.equal(hb.policy, "stratagem");
+  const defMoraleAfter = hb.units.filter((u) => u.side === "def").map((u) => u.morale);
+  assert.ok(defMoraleAfter.every((m, i) => m === defMoraleBefore[i] - 8));
+});

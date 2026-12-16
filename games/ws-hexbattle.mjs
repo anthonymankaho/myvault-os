@@ -64,7 +64,9 @@ export function createHexBattle(state, battle) {
   const city = state.cities[battle.cityId];
   const army = battle.army;
   const hb = {
-    battle, grid: [], units: [], round: 1, phase: "player",
+    battle, grid: [], units: [], round: 1,
+    phase: (battle.playerAttacker || battle.playerDefender) ? "council" : "player",
+    policy: null, duel: null,
     selected: null, reachable: [], targets: [], log: [],
     concluded: false, result: null, retreat: false, starving: 0,
     fort: { c: HEX_COLS - 2, r: Math.floor(HEX_ROWS / 2), defense: city.defense },
@@ -152,6 +154,48 @@ export function syncAggregates(state, hb) {
 const unitAt = (hb, c, r) => hb.units.find((u) => u.c === c && u.r === r && u.troops > 0);
 const adjacentEnemy = (hb, u) => hexNeighbors(u.c, u.r).some(([c, r]) => { const t = unitAt(hb, c, r); return t && t.side !== u.side; });
 
+// ---- Council (軍議): pre-battle deployment + policy ----
+export const COUNCIL_ZONES = { att: { c0: 0, c1: 2 }, def: { c0: HEX_COLS - 3, c1: HEX_COLS - 1 } };
+export const POLICIES = {
+  assault: { name: "全軍突擊", desc: "己方攻擊+8%。" },
+  hold: { name: "穩守陣腳", desc: "己方受擊-8%。" },
+  stratagem: { name: "計略先聲", desc: "開戰時敵軍士氣-8。" },
+};
+
+export function councilDeploy(state, hb, u, c, r) {
+  if (hb.phase !== "council") return { ok: false, reason: "非軍議階段。" };
+  if (u.side !== hb.playerSide) return { ok: false, reason: "只能部署己方部隊。" };
+  const z = COUNCIL_ZONES[u.side];
+  if (c < z.c0 || c > z.c1 || r < 0 || r >= HEX_ROWS) return { ok: false, reason: "須在己方佈陣區內。" };
+  if (c === hb.fort.c && r === hb.fort.r) return { ok: false, reason: "城壘格不可佈陣。" };
+  if (hb.units.some((x) => x !== u && x.troops > 0 && x.c === c && x.r === r)) return { ok: false, reason: "該格已有部隊。" };
+  u.c = c; u.r = r;
+  return { ok: true };
+}
+
+export function councilStart(state, hb, policy) {
+  if (hb.phase !== "council") return { ok: false, reason: "非軍議階段。" };
+  hb.policy = POLICIES[policy] ? policy : "assault";
+  if (hb.policy === "stratagem") {
+    for (const u of hb.units.filter((x) => x.side !== hb.playerSide)) u.morale = clamp(u.morale - 8, 0, 100);
+    hb.log.push("軍議：計略先聲，敵軍士氣受挫-8。");
+  } else {
+    hb.log.push(`軍議：${POLICIES[hb.policy].name}。`);
+  }
+  hb.phase = "player";
+  syncAggregates(state, hb);
+  return { ok: true };
+}
+
+// Policy modifiers: assault boosts player-side damage dealt, hold reduces
+// damage taken by player-side units.
+export function policyFactor(hb, side, kind) {
+  if (side !== hb.playerSide || !hb.policy) return 1;
+  if (kind === "deal" && hb.policy === "assault") return 1.08;
+  if (kind === "take" && hb.policy === "hold") return 0.92;
+  return 1;
+}
+
 export function hexReachable(state, hb, u) {
   if (u.moved || u.acted) return [];
   let mp = MP[u.type] ?? 3;
@@ -226,14 +270,14 @@ export function hexAttack(state, hb, u, target) {
   const aMor = 0.5 + u.morale / 100, dMor = 0.5 + target.morale / 100;
   const aTr = 0.6 + u.training / 200, dTr = 0.6 + target.training / 200;
   const terrA = aType.terrain[terrain] ?? 1, terrD = dType.terrain[terrain] ?? 1;
-  let dmg = round(u.troops * 0.09 * aLead * aMor * aTr * aType.attack * terrA / (dType.defense * terrD) * jitter(state));
+  let dmg = round(u.troops * 0.09 * aLead * aMor * aTr * aType.attack * terrA / (dType.defense * terrD) * jitter(state) * policyFactor(hb, u.side, "deal") * policyFactor(hb, target.side, "take"));
   dmg = Math.max(1, dmg);
   target.troops = Math.max(0, target.troops - dmg);
   target.morale = clamp(target.morale - round(dmg / Math.max(1, target.troops + dmg) * 30) - 3, 0, 100);
   hb.log.push(`${nameOf(state, u)}擊${nameOf(state, target)}，殺${dmg}。`);
   // counter-attack (melee, defender survives, not crossbow-vs-range)
   if (target.troops > 0 && hexDist(u.c, u.r, target.c, target.r) <= (RANGE[target.type] ?? 1)) {
-    let cd = round(target.troops * 0.06 * dLead * dMor * dTr * dType.attack * terrD / (aType.defense * terrA) * jitter(state));
+    let cd = round(target.troops * 0.06 * dLead * dMor * dTr * dType.attack * terrD / (aType.defense * terrA) * jitter(state) * policyFactor(hb, target.side, "deal") * policyFactor(hb, u.side, "take"));
     cd = Math.max(1, cd);
     u.troops = Math.max(0, u.troops - cd);
     u.morale = clamp(u.morale - round(cd / Math.max(1, u.troops + cd) * 25) - 2, 0, 100);
