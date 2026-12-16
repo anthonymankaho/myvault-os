@@ -178,7 +178,7 @@ function renderGame() {
         </div>
       </div>
       <div class="main">
-        <div class="map-wrap" id="map-wrap">${renderMap(s)}<div class="map-hint">點選城市以管理 · 地形底圖：山脈・江河・林地・關隘 · 象牙色曲線＝道路（虛線＝山道）· 色圈＝勢力範圍</div></div>
+        <div class="map-wrap" id="map-wrap">${renderMap(s)}<div class="map-hint">點選城市以管理 · 地形底圖：山脈・江河・林地・關隘 · 象牙色曲線＝道路（虛線＝山道）· 整塊填色＝勢力範圍（黑線＝國界）</div></div>
         <div class="side">
           <div class="tabs">
             ${[["city", "城市"], ["officers", "武將"], ["military", "軍事"], ["diplomacy", "外交"], ["intel", "情報"], ["log", "事件"]].map(([k, label]) => `<button class="tab ${ui.tab === k ? "sel" : ""}" data-tab="${k}">${label}</button>`).join("")}
@@ -210,28 +210,77 @@ function wireTabs() {
 }
 
 // ---- Map (SVG) ----
-function convexHull(points) {
-  if (points.length < 3) return points;
-  const pts = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
-  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const lower = []; for (const p of pts) { while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop(); lower.push(p); }
-  const upper = []; for (const p of pts.reverse()) { while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop(); upper.push(p); }
-  return lower.slice(0, -1).concat(upper.slice(0, -1));
+// Coastline with real-geography features: Liaodong peninsula, Bohai bay
+// indent, Shandong peninsula, Yangtze estuary, Hangzhou bay. Shared by the
+// base map and the land clip that keeps territory fills off the sea.
+const COAST = "M862,0 L856,34 L848,62 L836,92 L818,112 L800,104 L786,80 L764,58 L726,58 L694,76 L668,102 L650,132 L646,156 L658,180 L692,190 L734,184 L772,192 L800,212 L786,234 L752,246 L716,252 L702,272 L708,300 L718,328 L732,354 L756,374 L780,386 L768,402 L784,418 L792,436 L802,462 L816,504 L830,560 L842,622 L852,700 L920,700 L920,0 Z";
+const MAP_BBOX = [{ x: 110, y: 30 }, { x: 910, y: 30 }, { x: 910, y: 550 }, { x: 110, y: 550 }];
+// Irregular land silhouette: jagged west/north/south limits + the coastline as
+// the east border, so bloc fills end in a natural landmass edge, not a box.
+const LAND = "M862,0 L856,34 L848,62 L836,92 L818,112 L800,104 L786,80 L764,58 L726,58 L694,76 L668,102 L650,132 L646,156 L658,180 L692,190 L734,184 L772,192 L800,212 L786,234 L752,246 L716,252 L702,272 L708,300 L718,328 L732,354 L756,374 L780,386 L768,402 L784,418 L792,436 L802,462 L816,504 L824,540 L800,548 L760,540 L720,550 L680,542 L640,552 L600,544 L560,552 L520,542 L480,550 L440,542 L400,552 L360,544 L320,552 L280,542 L240,550 L200,542 L160,534 L128,520 L118,470 L126,420 L114,370 L124,320 L116,270 L126,220 L118,170 L130,120 L150,80 L210,58 L280,46 L360,40 L430,50 L500,40 L560,46 L620,40 L700,44 L760,50 L820,44 Z";
+
+// Voronoi cell of city c against every other active city: intersect the map
+// box with the half-planes closer to c. Cells of one state tile into a single
+// contiguous region (RTK8-style bloc fill), borders fall on city bisectors.
+function clipHalfPlane(poly, c, o) {
+  const dx = o.x - c.x, dy = o.y - c.y;
+  const mx = (c.x + o.x) / 2, my = (c.y + o.y) / 2;
+  const side = (p) => (p.x - mx) * dx + (p.y - my) * dy;
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const cur = poly[i], prev = poly[(i + poly.length - 1) % poly.length];
+    const sc = side(cur), sp = side(prev);
+    const hit = () => { const t = sp / (sp - sc); return { x: prev.x + (cur.x - prev.x) * t, y: prev.y + (cur.y - prev.y) * t }; };
+    if (sc <= 0) { if (sp > 0) out.push(hit()); out.push(cur); }
+    else if (sp <= 0) out.push(hit());
+  }
+  return out;
 }
+
+function voronoiCell(c, others) {
+  let poly = MAP_BBOX;
+  for (const o of others) {
+    if (o.id === c.id) continue;
+    poly = clipHalfPlane(poly, c, o);
+    if (poly.length < 3) return [];
+  }
+  return poly;
+}
+
+// Cyrus–Beck: portion of segment p→q inside convex polygon (CCW or CW handled
+// by signed-area orientation). Returns [a,b] points or null.
+function segmentInPoly(poly, p, q) {
+  let area = 0;
+  for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; area += a.x * b.y - b.x * a.y; }
+  const sgn = area >= 0 ? 1 : -1;
+  let t0 = 0, t1 = 1;
+  const dx = q.x - p.x, dy = q.y - p.y;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const nx = sgn * -(b.y - a.y), ny = sgn * (b.x - a.x);
+    const den = nx * dx + ny * dy;
+    const num = nx * (p.x - a.x) + ny * (p.y - a.y);
+    if (den === 0) { if (num < 0) return null; continue; }
+    const t = -num / den;
+    if (den > 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+    if (t0 > t1) return null;
+  }
+  return [{ x: p.x + dx * t0, y: p.y + dy * t0 }, { x: p.x + dx * t1, y: p.y + dy * t1 }];
+}
+
+const polyPath = (poly) => poly.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ") + " Z";
 
 // Original antique-style geographic base map of Spring-&-Autumn / Warring-States
 // China (approximate real geography: lon 100-125E, lat 22-43N -> 920x700).
 // Hand-authored SVG; no copyrighted map assets. Classical river/lake/sea names.
-function renderBaseMap() {
+function renderBaseMap(under = "") {
   const sea = "#12303f";
   const river = "#3a6a8a";
   const lake = "#2a5a6a";
   const range = "#5a6a52";
   const lbl = "#5a8aaa";
   const mlbl = "#7a8a6a";
-  // Coastline with real-geography features: Liaodong peninsula, Bohai bay
-  // indent, Shandong peninsula, Yangtze estuary, Hangzhou bay.
-  const coast = "M862,0 L856,34 L848,62 L836,92 L818,112 L800,104 L786,80 L764,58 L726,58 L694,76 L668,102 L650,132 L646,156 L658,180 L692,190 L734,184 L772,192 L800,212 L786,234 L752,246 L716,252 L702,272 L708,300 L718,328 L732,354 L756,374 L780,386 L768,402 L784,418 L792,436 L802,462 L816,504 L830,560 L842,622 L852,700 L920,700 L920,0 Z";
+  const coast = COAST;
   const peaks = (x, y, n = 3) => {
     let d = "";
     for (let i = 0; i < n; i++) d += `M${x + i * 12},${y} l6,-11 l6,11 `;
@@ -294,7 +343,7 @@ function renderBaseMap() {
       <path d="M120,380 L260,370 L280,440 L200,470 L130,450 Z" fill="#3a6a3a" fill-opacity="0.07"/>
     </g>`;
   return `
-    ${terrainTint}${ranges}${forests}
+    ${terrainTint}${under}${ranges}${forests}
     <path d="${coast}" fill="${sea}" fill-opacity="0.6"/>
     <path d="${coast}" fill="none" stroke="#4a7a9a" stroke-opacity="0.55" stroke-width="1.5"/>
     <g fill="none" stroke="${river}" stroke-opacity="0.55" stroke-width="3" stroke-linecap="round">
@@ -338,24 +387,33 @@ function renderMap(s) {
   const active = Object.values(s.cities).filter((c) => c.active && c.state);
   const byState = {};
   for (const c of active) (byState[c.state] ??= []).push(c);
-  let territories = "";
-  for (const [key, cities] of Object.entries(byState)) {
-    const color = stateColor(key);
-    const pts = cities.map((c) => ({ x: c.x, y: c.y }));
-    // Per-city influence blobs: clearly visible sphere of control around each
-    // holding; overlapping same-state blobs read as one contiguous territory.
-    for (const p of pts) {
-      const r = cities.find((c) => c.x === p.x && c.y === p.y)?.tier === "capital" ? 56 : 46;
-      territories += `<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${color}" fill-opacity="0.22"/>`;
-    }
-    if (pts.length >= 3) {
-      const hull = convexHull(pts);
-      const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length, cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-      const expanded = hull.map((p) => ({ x: cx + (p.x - cx) * 1.15, y: cy + (p.y - cy) * 1.15 }));
-      const d = expanded.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(0)},${p.y.toFixed(0)}`).join(" ") + " Z";
-      territories += `<path d="${d}" fill="none" stroke="${color}" stroke-opacity="0.5" stroke-width="1.5" stroke-dasharray="6,3" stroke-linejoin="round"/>`;
+  // Contiguous bloc fills (RTK8 style): each city owns its Voronoi cell; cells
+  // of one state merge visually into a single region. Thick dark strokes mark
+  // state borders (bisectors between rival cities); hairlines mark internal
+  // province lines. Everything is clipped to land so fills stop at the coast.
+  const cells = active.map((c) => ({ c, poly: voronoiCell(c, active) }));
+  let fills = "", borders = "";
+  const borderSeen = new Set();
+  for (const { c, poly } of cells) {
+    if (poly.length < 3) continue;
+    const color = stateColor(c.state);
+    fills += `<path d="${polyPath(poly)}" fill="${color}" fill-opacity="0.34" stroke="#0a0f0d" stroke-opacity="0.3" stroke-width="0.8"/>`;
+    for (const { c: o, poly: opoly } of cells) {
+      if (o.state === c.state || opoly.length < 3) continue;
+      const key = [c.id, o.id].sort().join("-");
+      if (borderSeen.has(key)) continue;
+      borderSeen.add(key);
+      const mx = (c.x + o.x) / 2, my = (c.y + o.y) / 2;
+      const dx = o.x - c.x, dy = o.y - c.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const px = -dy / len, py = dx / len;
+      const seg = segmentInPoly(poly, { x: mx - px * 1200, y: my - py * 1200 }, { x: mx + px * 1200, y: my + py * 1200 });
+      if (seg && Math.hypot(seg[1].x - seg[0].x, seg[1].y - seg[0].y) > 1) {
+        borders += `<path d="M${seg[0].x.toFixed(1)},${seg[0].y.toFixed(1)} L${seg[1].x.toFixed(1)},${seg[1].y.toFixed(1)}" stroke="#0a0f0d" stroke-opacity="0.9" stroke-width="2.4" stroke-linecap="round"/>`;
+      }
     }
   }
+  const territories = `<g clip-path="url(#ws-land)">${fills}${borders}</g>`;
   // Roads: ivory curved causeways between adjacent cities (RTK-style road
   // language, original geometry). Mountain/pass legs render as dashed trails.
   let edges = "";
@@ -398,8 +456,9 @@ function renderMap(s) {
   const legend = Object.keys(byState).map((k) => `<span class="legend-chip" data-legend="${k}" style="color:${stateColor(k)};border-color:${stateColor(k)}66">${stateName(k)}</span>`).join("")
     + `<span class="legend-chip" style="color:#93a383;border-color:#93a38366;cursor:default">山地</span><span class="legend-chip" style="color:#5a8aaa;border-color:#5a8aaa66;cursor:default">河流</span><span class="legend-chip" style="color:#e8dcc0;border-color:#e8dcc066;cursor:default">道路</span><span class="legend-chip" style="color:#4a7a4a;border-color:#4a7a4a66;cursor:default">林地</span><span class="legend-chip" style="color:#e8dcc0;border-color:#e8dcc066;cursor:default">關隘</span>`;
   return `<svg viewBox="110 30 800 520" preserveAspectRatio="xMidYMid meet">
+    <defs><clipPath id="ws-land"><path d="${LAND}"/></clipPath></defs>
     <rect x="110" y="30" width="800" height="520" fill="transparent"/>
-    ${renderBaseMap()}${territories}${edges}${nodes}${armies}
+    ${renderBaseMap(territories)}${edges}${nodes}${armies}
   </svg><div class="map-legend">${legend}</div>`;
 }
 
@@ -955,7 +1014,7 @@ function openHelp() {
       ・<b>史實</b>：據《左傳》《史記》《戰國策》及楊寬《戰國史》、童書業《春秋史》框架。<br>
       ・<b>演義</b>：取材《東周列國志》（馮夢龍／蔡元放）——小說演義，非史實，已標記。<br>
       ・<b>待考</b>：Historical verification required——不確定之年代／歸屬／名諱，標記而非虛構。<br>
-      武將能力值為<b>遊戲設計估值</b>，非歷史數據。地圖為<b>原創古風地理底圖</b>：海岸、渤海／黃海／東海、河水／江水／淮水／濟水／渭水／汾水／漢水及其支流、雲夢澤／洞庭／彭蠡澤／具區、太行／秦嶺／泰山／華山／巫山／燕山／大別山／南嶺／隴山山脈帶、林地、關隘城門；象牙色曲線為道路（虛線為山道），連接相鄰城市；城市坐標對照真實地理位置（經緯投影），勢力色圈為近似疆界。生年不詳者年齡為估算。<br><br>
+      武將能力值為<b>遊戲設計估值</b>，非歷史數據。地圖為<b>原創古風地理底圖</b>：海岸、渤海／黃海／東海、河水／江水／淮水／濟水／渭水／汾水／漢水及其支流、雲夢澤／洞庭／彭蠡澤／具區、太行／秦嶺／泰山／華山／巫山／燕山／大別山／南嶺／隴山山脈帶、林地、關隘城門；象牙色曲線為道路（虛線為山道），連接相鄰城市；城市坐標對照真實地理位置（經緯投影）；勢力範圍為整塊填色（Voronoi  cells 合併），黑線為國界、細線為內部郡界，近似疆界。生年不詳者年齡為估算。<br><br>
       <b style="color:var(--bronze2)">劇本</b>：前506柏舉之戰（春秋）、前350商鞅變法、前318合縱連橫、前284樂毅破齊／田單復齊、前260長平之戰、前238秦王親政。涵蓋孫臏、龐涓、商鞅、蘇秦、張儀、樂毅、田單、白起、廉頗、李牧、王翦、秦始皇等。
     </div>`;
   openModal("說明 Help", body, `<button class="btn btn-primary" id="modal-cancel">明白</button>`, true);
