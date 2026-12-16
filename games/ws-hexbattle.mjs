@@ -80,30 +80,52 @@ export function createHexBattle(state, battle) {
 
   let uid = 0;
   const mkUnit = (side, type, troops, officerId, isCmd, c, r) => ({
-    id: `u${uid++}`, side, type, troops, officerId, isCmd,
+    id: `u${uid++}`, side, type, troops, officerId, isCmd, vices: [],
     morale: side === "att" ? army.morale : city.morale,
     training: side === "att" ? army.training : city.training,
-    c, r, moved: false, acted: false,
+    c, r, moved: false, acted: false, hidden: false,
   });
-  // attacker units from composition, enter from left
-  const attTypes = Object.entries(army.comp || {}).filter(([, n]) => n > 0);
-  attTypes.forEach(([type, n], i) => {
-    const officerId = i === 0 ? army.commander : (army.officers[i] ?? null);
-    hb.units.push(mkUnit("att", type, n, officerId, i === 0, 0, 1 + i * 2));
-  });
-  if (!attTypes.length) hb.units.push(mkUnit("att", "infantry", army.troops, army.commander, true, 0, 4));
-  // defender units from composition, guard the fort on the right
-  const defTypes = Object.entries(city.comp || {}).filter(([, n]) => n > 0);
-  const defOfficers = city.officers || [];
-  defTypes.forEach(([type, n], i) => {
-    const officerId = i === 0 ? (battle.defenderCommander?.id ?? null) : (defOfficers[i] ?? null);
-    const r = clamp(1 + i * 2, 0, HEX_ROWS - 1);
-    hb.units.push(mkUnit("def", type, n, officerId, i === 0, HEX_COLS - 3, r));
-  });
-  if (!defTypes.length) hb.units.push(mkUnit("def", "infantry", city.troops, battle.defenderCommander?.id ?? null, true, HEX_COLS - 3, 4));
+  // RTK8-style per-general units: troop-type chunks keep the composition, and
+  // officers lead them (lead desc → biggest chunk desc). Leftover officers
+  // become vice-generals (≤2 per unit) whose stats/traits feed the unit.
+  const buildSide = (side, comp, officers, total, enter) => {
+    const chunks = Object.entries(comp || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+    const cmds = [...officers].filter((id) => state.officers[id]?.status === "active")
+      .sort((a, b) => (state.officers[b]?.stats.lead ?? 0) - (state.officers[a]?.stats.lead ?? 0));
+    if (!chunks.length) chunks.push(["infantry", total]);
+    chunks.forEach(([type, n], i) => {
+      const [c, r] = enter(i);
+      hb.units.push(mkUnit(side, type, n, cmds[i] ?? null, i === 0, c, r));
+    });
+    const mine = hb.units.filter((u) => u.side === side);
+    for (let k = chunks.length; k < cmds.length; k++) {
+      const host = mine[(k - chunks.length) % mine.length];
+      if (host && host.vices.length < 2) host.vices.push(cmds[k]);
+    }
+    if (mine[0]) mine[0].isCmd = true;
+  };
+  buildSide("att", army.comp, [army.commander, ...(army.officers || []).filter((id) => id !== army.commander)], army.troops, (i) => [0, clamp(1 + i * 2, 0, HEX_ROWS - 1)]);
+  buildSide("def", city.comp, [battle.defenderCommander?.id, ...(city.officers || []).filter((id) => id !== battle.defenderCommander?.id)].filter(Boolean), city.troops, (i) => [HEX_COLS - 3, clamp(1 + i * 2, 0, HEX_ROWS - 1)]);
   hb.log.push(`戰棋戰場：${city.name}。${battle.weather.name}。攻方自左入，守方護城壘。`);
   syncAggregates(state, hb);
   return hb;
+}
+
+// Vice-generals contribute a quarter of their stats (summed, capped 100);
+// the unit inherits the union of main+vice traits.
+export function unitStats(state, u) {
+  const main = u.officerId ? state.officers[u.officerId] : null;
+  const base = main?.stats ?? { lead: 50, war: 50, int: 50, pol: 50, cha: 50 };
+  const vices = (u.vices ?? []).map((id) => state.officers[id]).filter(Boolean);
+  const add = (k) => clamp(base[k] + round(vices.reduce((s, v) => s + v.stats[k], 0) / 4), 0, 100);
+  return { lead: add("lead"), war: add("war"), int: add("int"), pol: add("pol"), cha: add("cha") };
+}
+
+export function unitOfficer(state, u) {
+  const main = u.officerId ? state.officers[u.officerId] : null;
+  const traits = new Set(main?.traits ?? []);
+  for (const id of u.vices ?? []) for (const t of state.officers[id]?.traits ?? []) traits.add(t);
+  return { id: u.officerId, name: main?.name ?? "", stats: unitStats(state, u), traits: [...traits] };
 }
 
 export function syncAggregates(state, hb) {
@@ -117,6 +139,14 @@ export function syncAggregates(state, hb) {
   city.troops = def.reduce((s, u) => s + u.troops, 0);
   city.morale = def.length ? round(def.reduce((s, u) => s + u.morale, 0) / def.length) : 0;
   city.defense = hb.fort.defense;
+  // rebuild compositions from live units so the strategic layer stays consistent
+  const rebuild = (units) => {
+    const comp = {};
+    for (const u of units) comp[u.type] = (comp[u.type] ?? 0) + u.troops;
+    return comp;
+  };
+  army.comp = rebuild(att);
+  city.comp = rebuild(def);
 }
 
 const unitAt = (hb, c, r) => hb.units.find((u) => u.c === c && u.r === r && u.troops > 0);
@@ -173,21 +203,22 @@ export function hexMove(state, hb, u, c, r) {
 
 function nameOf(state, u) {
   const o = u.officerId ? state.officers[u.officerId] : null;
-  return `${o ? o.name : ""}${TROOP_TYPES[u.type]?.name ?? u.type}`;
+  const vn = (u.vices ?? []).length;
+  return `${o ? o.name : ""}${vn ? `(副${vn})` : ""}${TROOP_TYPES[u.type]?.name ?? u.type}`;
 }
 
 export function hexAttack(state, hb, u, target) {
   u.acted = true; u.moved = true;
   const city = state.cities[hb.battle.cityId];
   if (target.fort) {
-    const dmg = round(u.troops * 0.02 * (0.6 + (state.officers[u.officerId]?.stats.lead ?? 50) / 100) * jitter(state));
+    const dmg = round(u.troops * 0.02 * (0.6 + unitStats(state, u).lead / 100) * jitter(state));
     hb.fort.defense = clamp(hb.fort.defense - dmg, 0, 100);
     hb.log.push(`${nameOf(state, u)}攻城壘，城防-${dmg}（餘${hb.fort.defense}）。`);
     if (hb.fort.defense <= 0) hb.log.push("城壘已破！攻軍可入城。");
     syncAggregates(state, hb); checkConclusion(state, hb); return hb;
   }
-  const aOff = u.officerId ? state.officers[u.officerId] : null;
-  const dOff = target.officerId ? state.officers[target.officerId] : null;
+  const aOff = u.officerId ? unitOfficer(state, u) : null;
+  const dOff = target.officerId ? unitOfficer(state, target) : null;
   const aType = TROOP_TYPES[u.type], dType = TROOP_TYPES[target.type];
   const terrain = hb.grid[target.r][target.c];
   const aLead = (0.6 + (aOff?.stats.lead ?? 50) / 100 * 0.8) * traitMult(aOff, "battleLead");
