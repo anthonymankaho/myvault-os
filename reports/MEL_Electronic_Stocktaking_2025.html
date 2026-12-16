@@ -14,19 +14,32 @@
   .note { width:100%; background:#fff8c5; color:#9a6700; border-radius:8px; padding:6px 12px; font-size:.85rem; font-weight:600; }
   main { padding:12px 16px 80px; max-width:1180px; margin:0 auto; }
   input, button { font:inherit; min-height:44px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); }
-  input { padding:0 12px; }
-  button { padding:0 16px; font-weight:600; cursor:pointer; }
+  input { padding:0 10px; }
+  button { padding:0 14px; font-weight:600; cursor:pointer; }
   button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
   .bar { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
   .bar input[type=search] { flex:1; min-width:200px; }
-  .srow { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin:8px 0; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .srow { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin:8px 0; display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; }
   .srow .t { font-weight:700; font-variant-numeric:tabular-nums; min-width:150px; }
   .srow .d { color:var(--mut); font-size:.9rem; flex:1; min-width:200px; }
-  .srow input { width:7rem; }
-  .v { font-weight:700; min-width:64px; text-align:right; font-variant-numeric:tabular-nums; }
-  .v.bad { color:var(--warn); } .v.ok { color:var(--ok); }
+  .packs { min-width:250px; }
+  .packline { display:flex; align-items:center; gap:5px; margin:0 0 5px; white-space:nowrap; }
+  .packline input { width:64px; min-height:40px; }
+  .remove-pack { padding:3px 9px; color:var(--warn); min-height:40px; }
+  .add-pack { padding:4px 9px; font-size:.8rem; min-height:40px; }
+  .pack-hint { color:var(--mut); font-size:.8rem; }
+  .balbox, .totbox { display:flex; flex-direction:column; gap:2px; }
+  .balbox label, .totbox label { font-size:.72rem; color:var(--mut); font-weight:600; }
+  .balbox input { width:72px; }
+  .totbox span { font-weight:700; font-variant-numeric:tabular-nums; min-width:64px; }
+  .totbox .loose.bad { color:var(--warn); } .totbox .loose.ok { color:var(--ok); }
   footer { color:var(--mut); font-size:.85rem; padding:0 16px 24px; max-width:1180px; margin:0 auto; }
-  @media print { header .bar, .bar, footer, .note { display:none !important; } .srow { border:0.5px solid #999; border-radius:0; margin:0; padding:2px 4px; font-size:9px; } .srow input { border:0; min-height:0; width:5rem; } body { background:#fff; } }
+  @media print {
+    header .bar, .bar, footer, .note, .add-pack, .remove-pack { display:none !important; }
+    .srow { border:0.5px solid #999; border-radius:0; margin:0; padding:2px 4px; font-size:9px; }
+    .packline input, .balbox input { border:0; min-height:0; width:44px; padding:0; }
+    body { background:#fff; }
+  }
 </style>
 </head>
 <body>
@@ -51,7 +64,7 @@
   </div>
   <div id="srows"></div>
 </main>
-<footer>Master: 2025 — source MEL_STOCKT-LIST(HK)_2025_20251230.pdf p1. Prior-year column = 2024 counted totals (complete parts only). No server, no AI, no network. / 主檔:2025;上年欄=2024 完整點算合計。無 server、無 AI、無網絡。</footer>
+<footer>For each item add as many carton sizes as needed (e.g. 20 CTN × 10 PCS and 5 CTN × 20 PCS), then loose balance pieces. Counted Total = Σ(cartons × pcs/carton) + balance. Loose Pieces = Book Qty − Counted Total. / 每項可加多個箱規(例 20 CTN × 10 PCS 加 5 CTN × 20 PCS),再入散件平衡。點算合計 = Σ(箱數 × 每箱件數) + 平衡。散件 = 系統數量 − 點算合計。Master 2025 — source MEL_STOCKT-LIST(HK)_2025_20251230.pdf p1; prior column = 2024 complete counted totals. No server, no AI, no network. / 無 server、無 AI、無網絡。</footer>
 <script type="application/json" id="master">{"year":2025,"sourcePdf":"MEL_STOCKT-LIST(HK)_2025_20251230.pdf p1","items":[{"ticketNo":"32401","partNo":"DNR3-127","rev":"","desc":"Wiring Harness,","spec":"D31-003-02A","bookQty":140,"priorQty":null},{"ticketNo":"32402","partNo":"DNR3-128","rev":"","desc":"Wiring Harness,","spec":"D31-002-01A","bookQty":140,"priorQty":null},{"ticketNo":"32403","partNo":"DNR4-151","rev":"","desc":"Harness, Mixer Sw,","spec":"D31-003-01","bookQty":70,"priorQty":null},{"ticketNo":"32404","partNo":"DNR6-130","rev":"","desc":"User Manual, Booklet","spec":"ZZM1822, ZX4000","bookQty":263,"priorQty":null},{"ticketNo":"32405","partNo":"DNR6-161","rev":"","desc":"User Manual, Booklet","spec":"ZZM1823, AQUACOM","bookQty":149,"priorQty":null},{"ticketNo":"32406","partNo":"DNR6-186","rev":"","desc":"Heatshrink Tube,","spec":"Dia 4mm, Black","bookQty":200,"priorQty":null},{"ticketNo":"32407","partNo":"DNR6-188","rev":"","desc":"S. Screw, #4x3/4\"","spec":"PA, Stainless Steel","bookQty":1900,"priorQty":null},{"ticketNo":"32408","partNo":"DNR6-211","rev":"","desc":"PCB Assy, Driver","spec":"AQmaster Controller","bookQty":5,"priorQty":null},{"ticketNo":"32409","partNo":"HC1-138","rev":"","desc":"Plastic Bag,Sealable","spec":"Plain, 5x8.5cm","bookQty":1000,"priorQty":null},{"ticketNo":"32410","partNo":"PN13-107","rev":"","desc":"Spacer, DO118V02,","spec":"","bookQty":100,"priorQty":null},{"ticketNo":"32411","partNo":"PN21-183","rev":"","desc":"Plastic Bag,Sealable","spec":"Plain,5x8.5cm","bookQty":1000,"priorQty":null},{"ticketNo":"32412","partNo":"PN22-181","rev":"","desc":"M. Screw, PC,","spec":"M3x0.5x8, PM, White","bookQty":1530,"priorQty":null},{"ticketNo":"32413","partNo":"DNR5-182","rev":"","desc":"Circuit Breaker,10A,","spec":"T9-311, w/Nut","bookQty":503,"priorQty":null},{"ticketNo":"32414","partNo":"DNR5-184","rev":"","desc":"Gulfstream Plug,","spec":"Black, 86172/85251","bookQty":134700,"priorQty":null},{"ticketNo":"32415","partNo":"DNR6-137","rev":"","desc":"Label,5C+Matt Lamin,","spec":"1874C, ZX4000, White","bookQty":642,"priorQty":null},{"ticketNo":"32416","partNo":"DNR6-138","rev":"","desc":"Label,3C+Matt Lamin,","spec":"1876C, Aquacom, White","bookQty":840,"priorQty":null},{"ticketNo":"32417","partNo":"HC1-126","rev":"10","desc":"Mounting Bracket,HC5,","spec":"SUS304,Black,PVD","bookQty":95,"priorQty":null},{"ticketNo":"32418","partNo":"HC1-132","rev":"11","desc":"Gift Box + C, Insert","spec":"Probe,Hestan,4C,21/6","bookQty":12,"priorQty":null},{"ticketNo":"32419","partNo":"HC1-133","rev":"11","desc":"Safety Manual,","spec":"Probe,Hestan,4C,21/6","bookQty":187,"priorQty":null},{"ticketNo":"32420","partNo":"HC1-134","rev":"11","desc":"Quick Start Guide,","spec":"Probe,Hestan,4C,21/6","bookQty":187,"priorQty":null},{"ticketNo":"32421","partNo":"HC1-134","rev":"2","desc":"Quick Start Guide,","spec":"21/5, Smart Probe","bookQty":974,"priorQty":null},{"ticketNo":"32422","partNo":"HC1-135","rev":"11","desc":"Warranty Card","spec":"Probe,Hestan,4C,21/6","bookQty":109,"priorQty":null},{"ticketNo":"32423","partNo":"PN4-199","rev":"","desc":"Battery, NiCad,3.6V,","spec":"NIMH, 110mAH","bookQty":231,"priorQty":null},{"ticketNo":"32424","partNo":"DNR1-111","rev":"","desc":"CP LED,Ultra Bright","spec":"Red,SB172UHRCT, 0805","bookQty":6000,"priorQty":null},{"ticketNo":"32425","partNo":"DNR3-168","rev":"","desc":"Buzzer,Piezo,3mmMax,","spec":"KINGSTATE KPEG163","bookQty":2000,"priorQty":null},{"ticketNo":"32426","partNo":"DNR3-185","rev":"","desc":"Fan,DC Cool,4000RPM,","spec":"RS6010S12M,Runda,12V","bookQty":500,"priorQty":null},{"ticketNo":"32427","partNo":"DNR3-185","rev":"","desc":"Fan,DC Cool,4000RPM,","spec":"RS6010S12M,Runda,12V","bookQty":500,"priorQty":null},{"ticketNo":"32428","partNo":"DNR3-190","rev":"","desc":"PCB, 1/1, PTH, 2oz,","spec":"270x80,DNR0022J,DNR2","bookQty":1000,"priorQty":null},{"ticketNo":"32429","partNo":"PD5-173","rev":"10","desc":"Varistor, 320VAC,","spec":"STE20D511K1DNOCZBOR","bookQty":7000,"priorQty":null},{"ticketNo":"32430","partNo":"PD5-173","rev":"10","desc":"Varistor, 320VAC,","spec":"STE20D511K1DNOCZBOR","bookQty":3000,"priorQty":null},{"ticketNo":"32431","partNo":"PN25-211","rev":"4","desc":"PCB Assy, CM00AV15,","spec":"Main Board, 19/8","bookQty":180,"priorQty":null},{"ticketNo":"32432","partNo":"PN25-231","rev":"","desc":"PCB Assy, CM00PS04,","spec":"Power Board","bookQty":200,"priorQty":null},{"ticketNo":"32433","partNo":"DNR1-211","rev":"8","desc":"PCB Assy, BBQ Relay,","spec":"F21-001-B, 4800,25/5","bookQty":192,"priorQty":null},{"ticketNo":"32434","partNo":"DNR2-211","rev":"6","desc":"PCB Assy, F11-005-A,","spec":"W74640/B11-007A,25/5","bookQty":1000,"priorQty":null},{"ticketNo":"32435","partNo":"HC4-211","rev":"","desc":"PCB Assy, HC4,","spec":"Bluetooth, Control","bookQty":500,"priorQty":null},{"ticketNo":"32436","partNo":"HC4-212","rev":"2","desc":"PCB Assy, HC4, 24/7,","spec":"41011,Bluetooth Ctl.","bookQty":500,"priorQty":null}]}</script>
 <script>
 'use strict';
@@ -64,65 +77,115 @@ let master = embedded;
 try { const ov = JSON.parse(localStorage.getItem(masterKey) || 'null'); if (ov && ov.items) master = ov; } catch {}
 let counts = {};
 try { counts = JSON.parse(localStorage.getItem(countsKey) || '{}'); } catch {}
+// migrate legacy direct-qty entries into balance-only pack form
+for (const k of Object.keys(counts)) {
+  const e = counts[k];
+  if (e && e.qty != null && !Array.isArray(e.packs)) counts[k] = { packs: [], balance: String(e.qty), by: e.by || '', at: e.at || '', qty: e.qty };
+}
 const saveCounts = () => { try { localStorage.setItem(countsKey, JSON.stringify(counts)); } catch {} };
 const name = () => $('sname').value.trim();
+const getPacks = (e) => Array.isArray(e.packs) ? e.packs.map(p => ({ cartons: p.cartons ?? '', pack: p.pack ?? '' })) : [];
+function summary(packs, balance, book) {
+  const hasInput = balance !== '' || packs.some(p => p.cartons !== '' || p.pack !== '');
+  const incomplete = packs.some(p => (p.cartons === '') !== (p.pack === ''));
+  if (!hasInput || incomplete) return { ready: false, counted: '', loose: '' };
+  const packed = packs.reduce((s, p) => s + Number(p.cartons || 0) * Number(p.pack || 0), 0);
+  const counted = packed + Number(balance || 0);
+  return { ready: true, counted, loose: book - counted };
+}
+function entryFor(t) { return counts[t] || (counts[t] = { packs: [], balance: '', by: '', at: '', qty: null }); }
+function recompute(t, book) {
+  const e = entryFor(t);
+  const r = summary(getPacks(e), e.balance ?? '', book);
+  e.qty = r.ready ? r.counted : null;
+  e.by = name() || e.by; e.at = new Date().toISOString();
+  return r;
+}
 function download(filename, text, mime) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: mime }));
   a.download = filename; document.body.appendChild(a); a.click(); a.remove();
 }
-function render() {
-  const q = $('ssearch').value.trim().toLowerCase();
-  const box = $('srows'); box.textContent = '';
-  let done = 0;
-  for (const i of master.items) {
-    const c = counts[i.ticketNo];
-    if (c && c.qty != null) done++;
-    if (q && !(i.ticketNo.toLowerCase().includes(q) || i.partNo.toLowerCase().includes(q))) continue;
-    const row = document.createElement('div'); row.className = 'srow'; row.dataset.testid = 'srow-' + i.ticketNo;
-    const t = document.createElement('span'); t.className = 't'; t.textContent = i.ticketNo + ' ' + i.partNo + (i.rev ? ' r' + i.rev : '');
-    const d = document.createElement('span'); d.className = 'd';
-    d.textContent = i.desc + ' ' + i.spec + ' | system ' + i.bookQty + ' | prior ' + (i.priorQty == null ? '—' : i.priorQty);
-    const inp = document.createElement('input'); inp.dataset.testid = 'sqty-' + i.ticketNo; inp.inputMode = 'numeric'; inp.autocomplete = 'off';
-    inp.value = c && c.qty != null ? c.qty : '';
-    inp.addEventListener('input', () => {
-      const v = inp.value.trim();
-      if (v === '') delete counts[i.ticketNo];
-      else if (/^\d+$/.test(v)) counts[i.ticketNo] = { qty: Number(v), by: name(), at: new Date().toISOString() };
-      saveCounts(); paint(row, i); progress();
-    });
-    const v = document.createElement('span'); v.className = 'v';
-    row.append(t, d, inp, v);
-    paint(row, i);
-    box.appendChild(row);
-  }
-  $('sprogress').textContent = done + '/' + master.items.length;
-}
-function paint(row, i) {
-  const c = counts[i.ticketNo];
-  const v = row.querySelector('.v');
-  if (!c || c.qty == null) { v.textContent = '—'; v.className = 'v'; return; }
-  const d = c.qty - i.bookQty;
-  v.textContent = (d > 0 ? '+' : '') + d;
-  v.className = 'v ' + (d === 0 ? 'ok' : 'bad');
+const packText = (e) => getPacks(e).filter(p => p.cartons !== '' && p.pack !== '').map(p => p.cartons + ' CTN x ' + p.pack + ' PCS').join('; ');
+function paintRow(row, i) {
+  const e = counts[i.ticketNo] || {};
+  const r = summary(getPacks(e), e.balance ?? '', i.bookQty);
+  row.querySelector('[data-testid="stotal-' + i.ticketNo + '"]').textContent = r.ready ? String(r.counted) : '';
+  const loose = row.querySelector('[data-testid="sloose-' + i.ticketNo + '"]');
+  loose.textContent = r.ready ? String(r.loose) : '';
+  loose.className = 'loose ' + (r.ready ? (r.loose === 0 ? 'ok' : 'bad') : '');
 }
 function progress() {
   const done = master.items.filter(i => counts[i.ticketNo] && counts[i.ticketNo].qty != null).length;
   $('sprogress').textContent = done + '/' + master.items.length;
+}
+function render() {
+  const q = $('ssearch').value.trim().toLowerCase();
+  const box = $('srows'); box.textContent = '';
+  for (const i of master.items) {
+    if (q && !(i.ticketNo.toLowerCase().includes(q) || i.partNo.toLowerCase().includes(q))) continue;
+    const e = counts[i.ticketNo] || {};
+    const packs = getPacks(e);
+    const row = document.createElement('div'); row.className = 'srow'; row.dataset.testid = 'srow-' + i.ticketNo;
+    const t = document.createElement('span'); t.className = 't'; t.textContent = i.ticketNo + ' ' + i.partNo + (i.rev ? ' r' + i.rev : '');
+    const d = document.createElement('span'); d.className = 'd';
+    d.textContent = i.desc + ' ' + i.spec + ' | system ' + i.bookQty + ' | prior ' + (i.priorQty == null ? '—' : i.priorQty);
+    const pk = document.createElement('div'); pk.className = 'packs';
+    const buildLines = () => {
+      pk.textContent = '';
+      const cur = getPacks(entryFor(i.ticketNo));
+      if (!cur.length) { const h = document.createElement('span'); h.className = 'pack-hint'; h.textContent = 'No cartons entered 未入箱'; pk.appendChild(h); }
+      cur.forEach((p, pi) => {
+        const line = document.createElement('div'); line.className = 'packline';
+        const c = document.createElement('input'); c.inputMode = 'numeric'; c.dataset.testid = 'spack-' + i.ticketNo + '-' + pi + '-ctn'; c.value = p.cartons; c.setAttribute('aria-label', 'Pack ' + (pi + 1) + ' cartons');
+        const x = document.createElement('span'); x.textContent = 'CTN ×';
+        const s = document.createElement('input'); s.inputMode = 'numeric'; s.dataset.testid = 'spack-' + i.ticketNo + '-' + pi + '-pcs'; s.value = p.pack; s.setAttribute('aria-label', 'Pack ' + (pi + 1) + ' pieces per carton');
+        const u = document.createElement('span'); u.textContent = 'PCS';
+        const rm = document.createElement('button'); rm.className = 'remove-pack'; rm.dataset.testid = 'srem-' + i.ticketNo + '-' + pi; rm.textContent = '−';
+        rm.addEventListener('click', () => { const en = entryFor(i.ticketNo); en.packs.splice(pi, 1); recompute(i.ticketNo, i.bookQty); saveCounts(); buildLines(); paintRow(row, i); progress(); });
+        const onIn = () => {
+          const en = entryFor(i.ticketNo);
+          en.packs = getPacks(en); en.packs[pi] = { cartons: c.value.trim(), pack: s.value.trim() };
+          recompute(i.ticketNo, i.bookQty); saveCounts(); paintRow(row, i); progress();
+        };
+        c.addEventListener('input', onIn); s.addEventListener('input', onIn);
+        line.append(c, x, s, u, rm); pk.appendChild(line);
+      });
+      const add = document.createElement('button'); add.className = 'add-pack'; add.dataset.testid = 'sadd-' + i.ticketNo; add.textContent = '+ Add carton size 加箱規';
+      add.addEventListener('click', () => { const en = entryFor(i.ticketNo); en.packs = getPacks(en); en.packs.push({ cartons: '', pack: '' }); saveCounts(); buildLines(); });
+      pk.appendChild(add);
+    };
+    buildLines();
+    const bb = document.createElement('div'); bb.className = 'balbox';
+    const bl = document.createElement('label'); bl.textContent = 'BAL (PCS) 散件';
+    const bi = document.createElement('input'); bi.inputMode = 'numeric'; bi.dataset.testid = 'sbal-' + i.ticketNo; bi.value = e.balance ?? '';
+    bi.addEventListener('input', () => { const en = entryFor(i.ticketNo); en.balance = bi.value.trim(); recompute(i.ticketNo, i.bookQty); saveCounts(); paintRow(row, i); progress(); });
+    bb.append(bl, bi);
+    const tb = document.createElement('div'); tb.className = 'totbox';
+    const tl = document.createElement('label'); tl.textContent = 'Counted 合計';
+    const tv = document.createElement('span'); tv.dataset.testid = 'stotal-' + i.ticketNo;
+    const ll = document.createElement('label'); ll.textContent = 'Loose 散件差';
+    const lv = document.createElement('span'); lv.dataset.testid = 'sloose-' + i.ticketNo; lv.className = 'loose';
+    tb.append(tl, tv, ll, lv);
+    row.append(t, d, pk, bb, tb);
+    paintRow(row, i);
+    box.appendChild(row);
+  }
+  progress();
 }
 $('sname').value = localStorage.getItem('mel-static-name') || '';
 $('sname').addEventListener('input', () => { try { localStorage.setItem('mel-static-name', name()); } catch {} });
 $('ssearch').addEventListener('input', render);
 $('sprint').addEventListener('click', () => window.print());
 $('scsv').addEventListener('click', () => {
-  const cols = ['ticketNo', 'partNo', 'rev', 'desc', 'spec', 'bookQty', 'priorQty', 'countQty', 'varianceBook', 'variancePrior', 'countBy', 'countAt'];
+  const cols = ['ticketNo', 'partNo', 'rev', 'desc', 'spec', 'bookQty', 'priorQty', 'packs', 'balance', 'countQty', 'varianceBook', 'variancePrior', 'countBy', 'countAt'];
   const cell = (x) => { const s = x == null ? '' : String(x); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const lines = [cols.join(',')];
   for (const i of master.items) {
-    const c = counts[i.ticketNo] || {};
-    const vb = c.qty == null ? '' : c.qty - i.bookQty;
-    const vp = c.qty == null || i.priorQty == null ? '' : c.qty - i.priorQty;
-    lines.push([i.ticketNo, i.partNo, i.rev, i.desc, i.spec, i.bookQty, i.priorQty, c.qty == null ? '' : c.qty, vb, vp, c.by || '', c.at || ''].map(cell).join(','));
+    const e = counts[i.ticketNo] || {};
+    const vb = e.qty == null ? '' : e.qty - i.bookQty;
+    const vp = e.qty == null || i.priorQty == null ? '' : e.qty - i.priorQty;
+    lines.push([i.ticketNo, i.partNo, i.rev, i.desc, i.spec, i.bookQty, i.priorQty, packText(e), e.balance ?? '', e.qty == null ? '' : e.qty, vb, vp, e.by || '', e.at || ''].map(cell).join(','));
   }
   download('MEL-stocktake-' + year + '.csv', '\ufeff' + lines.join('\n'), 'text/csv;charset=utf-8');
 });
@@ -132,7 +195,11 @@ $('sjson-import').addEventListener('change', async (e) => {
   try {
     const j = JSON.parse(await f.text());
     const incoming = j.counts || j;
-    for (const k of Object.keys(incoming)) if (incoming[k] && incoming[k].qty != null) counts[k] = incoming[k];
+    for (const k of Object.keys(incoming)) {
+      const v = incoming[k];
+      if (!v) continue;
+      counts[k] = Array.isArray(v.packs) ? v : (v.qty != null ? { packs: [], balance: String(v.qty), by: v.by || '', at: v.at || '', qty: v.qty } : v);
+    }
     saveCounts(); render();
   } catch (err) { alert('Bad counts JSON: ' + err.message); }
   e.target.value = '';
