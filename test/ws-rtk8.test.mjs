@@ -107,14 +107,24 @@ import { startDuel, computeDuelRound, duelRound, finishDuel, stanceBeats, DUEL_S
 
 function duelFixture() {
   const f = fixture();
-  const { s, hb } = f;
+  const { s, battle } = f;
+  const city = s.cities[battle.cityId];
+  s.officers.t9 = {
+    id: "t9", name: "測試守將", home: city.state, state: city.state, status: "active",
+    stats: { lead: 60, war: 90, int: 50, pol: 50, cha: 50 },
+    baseStats: { lead: 60, war: 90, int: 50, pol: 50, cha: 50 },
+    office: null, traits: [], loyalty: 80, ambition: 40, personality: "bold",
+    birth: null, death: null, age: 40, location: city.id, position: null,
+    acted: false, wounded: 0, bio: "test",
+  };
+  city.officers.push("t9");
+  const hb = createHexBattle(s, battle);
   councilStart(s, hb, "assault");
   for (const id of ["t0", "t1"]) { s.officers[id].stats.war = 90; s.officers[id].baseStats.war = 90; }
   const a = hb.units.find((u) => u.side === "att" && u.officerId === "t0");
-  const d = hb.units.find((u) => u.side === "def" && u.officerId);
-  s.officers[d.officerId].stats.war = 90;
+  const d = hb.units.find((u) => u.side === "def" && u.officerId === "t9");
   a.c = 5; a.r = 4; d.c = 6; d.r = 4;
-  return { ...f, a, d };
+  return { ...f, hb, a, d };
 }
 
 test("duel gate: needs adjacent mains with war>70", () => {
