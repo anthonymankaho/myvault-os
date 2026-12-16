@@ -1042,6 +1042,7 @@ function openHelp() {
       <b style="color:var(--bronze2)">回合</b>：每回合＝一月。你行動後按「結束回合」，AI 諸侯行動、事件觸發、收支結算，然後行軍抵達／戰鬥。<br>
       <b style="color:var(--bronze2)">內政</b>：每將每回合行動一次。開墾／商業／城防／治安／訓練／徵兵／賑濟，真正影響 Game State。<b>徵兵上限＝人口×20%</b>（只限新增徵兵；駐兵可高於此，如歷史常備軍、增援、俘虜併入）。<br>
       <b style="color:var(--bronze2)">兵種</b>：步兵／騎兵／弩兵／車兵／水軍／銳士，各有攻擊力、防備力、成本與地形加成。徵兵時選兵種；戰鬥傷害按全軍兵種組成加權計算（騎兵平原強、弩兵守關強、車兵春秋平原強、水軍水鄉強）。<b>特殊兵種（只限該國徵募）</b>：周「近」評9（近衛）、秦「胡」評6（胡騎）／「射」評7（射士）、趙「胡」評6、韓魏齊「戈」評5（戈戟）、楚「卒」評6（楚卒）。<br>
+      <b style="color:var(--bronze2)">野戰</b>：敵對兩軍同一路徑反向行軍（X→Y 對 Y→X，戰爭或好感≤30）於途中遭遇野戰：無城壘hex戰棋（玩家參戰）或公式自動結算（AI對AI）；勝方續行軍、敗方潰散被俘。<br>
       <b style="color:var(--bronze2)">軍事／戰鬥</b>：出陣攻相鄰敵城，行軍一回合抵達後進入<b>hex 戰棋戰場</b>（三國志式戰棋、原创 UI）：部隊按兵種分成棋子，點己子→點綠格移動／點紅圈攻擊；弩兵射程2；ZOC 貼敵只能移1格；地形格（平原／山地／關隘／水／林）影響移動與攻防；城壘（城防）破後攻軍入城即克城。士氣、補給、單挑、天氣入計算——計算結果＋可控隨機，非純隨機。亦可「快速結算」自動打完。AI 對 AI 自動結算。<br>
       <b style="color:var(--bronze2)">外交</b>：贈禮／同盟／互不侵犯／通商／威脅／說服／合縱／破盟／求援／勸降。受國力、軍力、好感、武將能力、性格影響。<br>
       <b style="color:var(--bronze2)">好感度</b>：0–100。同盟>80・普通>50・險惡>30・敵對>10・≤10開戰。締結同盟須好感>80。<br>
@@ -1082,7 +1083,8 @@ function hexPoints(cx, cy, s) {
 function renderHexModal() {
   document.querySelector(".modal-backdrop")?.remove();
   const hb = ui.hex, b = hb.battle, s = ui.state;
-  const city = s.cities[b.cityId];
+  const city = b.cityId ? s.cities[b.cityId] : null;
+  const label = city?.name ?? `野戰・${s.cities[b.army.from]?.name ?? ""}→${s.cities[b.army.target]?.name ?? ""}`;
   const playerSide = hb.playerSide;
   const el = document.createElement("div");
   el.className = "modal-backdrop";
@@ -1117,7 +1119,7 @@ function renderHexModal() {
     const t = hb.grid[r][c];
     const reach = hb.reachable.some(([rc, rr]) => rc === c && rr === r);
     const inZone = hb.phase === "council" && c >= zone.c0 && c <= zone.c1;
-    const isFort = c === hb.fort.c && r === hb.fort.r;
+    const isFort = hb.fort && c === hb.fort.c && r === hb.fort.r;
     hexes += `<polygon points="${hexPoints(x, y, HEX_SIZE * 0.96)}" fill="${HEX_FILL[t]}" stroke="${reach || inZone ? "#2dd4bf" : "#2c3a33"}" stroke-width="${reach || inZone ? 2 : 1}" ${reach || inZone ? 'stroke-dasharray="4,3"' : ""} data-hex="${c},${r}" class="hex-cell"/>`;
     if (isFort) hexes += `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="15" fill="#e6c65a" pointer-events="none">⛫</text><text x="${x}" y="${y + 16}" text-anchor="middle" font-size="8" fill="#e6c65a" pointer-events="none">防${hb.fort.defense}</text>`;
   }
@@ -1146,12 +1148,12 @@ function renderHexModal() {
   const att = hb.units.filter((u) => u.side === "att").reduce((a, u) => a + u.troops, 0);
   const def = hb.units.filter((u) => u.side === "def").reduce((a, u) => a + u.troops, 0);
   el.innerHTML = `<div class="modal wide">
-    <div class="modal-head"><h3>戰棋・${esc(city.name)} <span class="weather-tag">${b.weather.name}・第${hb.round}回合・${hb.concluded ? "戰畢" : hb.phase === "council" ? "軍議佈陣" : "你的回合"}</span></h3></div>
+    <div class="modal-head"><h3>戰棋・${esc(label)} <span class="weather-tag">${b.weather.name}・第${hb.round}回合・${hb.concluded ? "戰畢" : hb.phase === "council" ? "軍議佈陣" : "你的回合"}</span></h3></div>
     <div class="modal-body">
       <div class="cmd-row" style="margin:0 0 8px">
         <span class="pill" style="color:${stateColor(b.attackerState)}">攻 ${fmt(att)}</span>
         <span class="pill" style="color:${stateColor(b.defenderState)}">守 ${fmt(def)}</span>
-        <span class="pill" style="color:#e6c65a">城防 ${hb.fort.defense}</span>
+        ${hb.fort ? `<span class="pill" style="color:#e6c65a">城防 ${hb.fort.defense}</span>` : `<span class="pill" style="color:#e05252">野戰・無城壘</span>`}
         <span class="pill">糧 ${fmt(b.army.food)}</span>
         <span class="hint">點己方棋子→點綠格移動／點紅圈攻擊。弩兵射程2。ZOC：貼敵只能移1格。破城防後攻軍可入城壘。</span>
       </div>
@@ -1163,7 +1165,7 @@ function renderHexModal() {
           ${hb.selected && hb.selected.side === playerSide && hb.targets.length ? `<span class="hint">戰法:</span>${Object.entries(HEX_TACTICS).map(([k, v]) => `<button class="btn btn-sm ${(hb.tactic ?? "assault") === k ? "sel" : ""}" data-htactic="${k}" title="${v.desc}">${v.name}</button>`).join("")}` : ""}
           ${hb.selected && hb.selected.side === playerSide ? `<button class="btn btn-sm" id="hex-duel">單挑</button><button class="btn btn-sm" id="hex-hide">埋伏</button><span class="pill">領兵上限${fmt(commandCap(s, hb.selected.officerId))}</span>` : ""}`}
       </div>
-      ${hb.concluded ? `<div class="result-msg ${hb.result === "attacker" ? (playerSide === "att" ? "ok" : "no") : (playerSide === "att" ? "no" : "ok")}">戰畢：${hb.result === "attacker" ? city.name + "陷落" : hb.result === "defender" ? "攻軍潰敗" : "攻軍撤退"}。</div>` : ""}
+      ${hb.concluded ? `<div class="result-msg ${hb.result === "attacker" ? (playerSide === "att" ? "ok" : "no") : (playerSide === "att" ? "no" : "ok")}">戰畢：${hb.result === "attacker" ? label + (city ? "陷落" : "勝") : hb.result === "defender" ? "攻軍潰敗" : "攻軍撤退"}。</div>` : ""}
       <div class="battle-log" id="hex-log">${hb.log.slice(-40).map((l) => `<div>${esc(l)}</div>`).join("")}</div>
     </div>
   </div>`;
@@ -1223,7 +1225,7 @@ function renderBattleModal() {
   if (ui.hex) { renderHexModal(); return; }
   const b = ui.battle;
   const s = ui.state;
-  const city = s.cities[b.cityId];
+  const city = b.cityId ? s.cities[b.cityId] : { name: "野戰", terrain: b.terrain ?? "plain", troops: b.defArmy?.troops ?? 0, morale: b.defArmy?.morale ?? 0, defense: 0 };
   const army = b.army;
   const aCmd = b.attackerCommander, dCmd = b.defenderCommander;
   const playerAttacker = b.playerAttacker;

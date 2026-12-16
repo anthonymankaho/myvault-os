@@ -574,6 +574,23 @@ export function diplomacy(state, action, fromKey, toKey, officerId, options = {}
 // Turn flow
 // ---------------------------------------------------------------------------
 function resolveArrivals(state) {
+  // Field encounters (野戰): hostile armies traversing the same edge in
+  // opposite directions meet mid-route and fight before any city arrival.
+  const taken = new Set();
+  for (let i = 0; i < state.armies.length; i++) for (let j = i + 1; j < state.armies.length; j++) {
+    const a = state.armies[i], b = state.armies[j];
+    if (taken.has(a.id) || taken.has(b.id)) continue;
+    if (a.state === b.state || a.from !== b.target || a.target !== b.from) continue;
+    const rel = state.states[a.state]?.relations[b.state];
+    const hostile = rel?.war || Math.round(((rel?.value ?? 0) + 100) / 2) <= 30;
+    if (!hostile) continue;
+    taken.add(a.id); taken.add(b.id);
+    log(state, `${state.officers[a.commander]?.name ?? "軍"}與${state.officers[b.commander]?.name ?? "敵"}野戰於${state.cities[a.from]?.name}→${state.cities[a.target]?.name}之途！`, "military");
+    const battle = createBattle(state, a, b);
+    if (battle.playerAttacker || battle.playerDefender) state.pendingBattles.push(battle);
+    else autoResolveBattle(state, a, b);
+  }
+  if (taken.size) state.armies = state.armies.filter((a) => !taken.has(a.id));
   for (const army of state.armies) {
     army.turnsLeft -= 1;
     const consume = round(army.troops * 0.03 * (state.officers[army.commander]?.traits.includes("屯田") ? 0.8 : 1));

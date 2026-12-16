@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createGame } from "../games/ws-engine.mjs";
 import { createBattle } from "../games/ws-battle.mjs";
-import { createHexBattle, syncAggregates, unitStats, unitOfficer } from "../games/ws-hexbattle.mjs";
+import { createHexBattle, syncAggregates, unitStats, unitOfficer, checkConclusion } from "../games/ws-hexbattle.mjs";
 
 function fixture(officerLeads = [60, 50, 40]) {
   const s = createGame("changping", "qin", "normal", 12345);
@@ -349,4 +349,70 @@ test("hex tactics: charge costs self troops, fire obeys weather, stratagem hits 
   const dMorBefore = c3.d.morale;
   hAttack(c3.s, c3.hb, c3.a, c3.d, "stratagem");
   assert.ok(c3.hb.log.some((l) => l.includes("計略")));
+});
+
+// ---- P3: field battles (野戰) ----
+import { endTurn as eTurn, startPlayerPhase as sPhase } from "../games/ws-engine.mjs";
+import { autoResolveBattle as autoB } from "../games/ws-battle.mjs";
+
+const mkArmy = (s, id, st, from, target, cmd) => ({
+  id, state: st, commander: cmd, officers: [cmd], troops: 15000,
+  comp: { infantry: 15000 }, morale: 75, training: 60, food: 4000,
+  from, target, kind: "attack", turnsLeft: 1, status: "marching",
+});
+
+test("opposite-edge hostile armies meet in a field battle; friendly pass through", () => {
+  const s = createGame("changping", "qin", "normal", 777);
+  s.armies.push(mkArmy(s, "fa", "qin", "shangyu", "yiyang", "baiqi"));
+  s.armies.push(mkArmy(s, "fb", "han", "yiyang", "shangyu", s.states.han.ruler));
+  eTurn(s);
+  const fb = s.pendingBattles.find((b) => b.kind === "field");
+  assert.ok(fb, "field battle pending");
+  assert.equal(fb.defArmy.id, "fb");
+  assert.ok(!s.armies.some((a) => a.id === "fa" || a.id === "fb"));
+  const s2 = createGame("changping", "qin", "normal", 777);
+  s2.armies.push(mkArmy(s2, "fa", "qin", "shangyu", "yiyang", "baiqi"));
+  s2.armies.push(mkArmy(s2, "fb", "qin", "yiyang", "shangyu", "wanghe"));
+  eTurn(s2);
+  assert.ok(!s2.pendingBattles.some((b) => b.kind === "field"));
+});
+
+test("field finalize: winner continues march, loser routs and officers captured", () => {
+  const s = createGame("changping", "qin", "normal", 777);
+  const a = mkArmy(s, "fa", "qin", "shangyu", "yiyang", "baiqi");
+  const d = mkArmy(s, "fb", "han", "yiyang", "shangyu", s.states.han.ruler);
+  s.armies.push(a, d);
+  const b = createBattle(s, a, d);
+  assert.equal(b.kind, "field");
+  b.concluded = true; b.result = "attacker";
+  finalizeBattle(s, b);
+  assert.ok(s.armies.some((x) => x.id === "fa"));
+  assert.ok(!s.armies.some((x) => x.id === "fb"));
+  assert.equal(s.officers[d.commander].status, "captured");
+  assert.equal(s.officers[d.commander].capturedBy, "qin");
+});
+
+test("fort-less hex field battle concludes on annihilation", () => {
+  const s = createGame("changping", "qin", "normal", 777);
+  const a = mkArmy(s, "fa", "qin", "shangyu", "yiyang", "baiqi");
+  const d = mkArmy(s, "fb", "han", "yiyang", "shangyu", s.states.han.ruler);
+  s.armies.push(a, d);
+  const b = createBattle(s, a, d);
+  const hb = createHexBattle(s, b);
+  assert.equal(hb.fort, null);
+  councilStart(s, hb, "assault");
+  for (const u of hb.units.filter((x) => x.side === "def")) u.troops = 0;
+  syncAggregates(s, hb);
+  checkConclusion(s, hb);
+  assert.equal(hb.concluded, true);
+  assert.equal(hb.result, "attacker");
+});
+
+test("AI-vs-AI field battle auto-resolves", () => {
+  const s = createGame("changping", "zhou", "normal", 777);
+  const a = mkArmy(s, "fa", "qin", "shangyu", "yiyang", "baiqi");
+  const d = mkArmy(s, "fb", "han", "yiyang", "shangyu", s.states.han.ruler);
+  const b = autoB(s, a, d);
+  assert.ok(b.concluded);
+  assert.ok(["attacker", "defender", "retreat"].includes(b.result));
 });

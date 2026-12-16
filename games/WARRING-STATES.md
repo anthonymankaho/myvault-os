@@ -93,6 +93,13 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - **Vassal rebellion 臣服叛離**: after 3 turns of vassalage, a vassal breaks free (war, affinity 25) if affinity <20 or its power >1.2× the overlord's; a dead overlord frees vassals immediately. Checked each upkeep (`checkRebellions`).
 - **Hex tactics + weather 戰棋戰法+天氣**: per-attack tactics 強攻/突擊/火攻/計略 with the strategic formula's multipliers (charge self-loss + counter ×1.2, fire weather/terrain gates, stratagem int duel); weather now matters on the hex board; AI picks tactics heuristically; tactic buttons appear when a target is selected.
 
+## P3 field battles 野戰 (2026-12-16)
+
+- Hostile armies (war flag or affinity ≤30) traversing the **same edge in opposite directions** meet mid-route at turn resolution (`resolveArrivals` pre-pass) → `battle.kind="field"` with two army refs, no city.
+- Player-involved → fort-less hex battle (council deployment, tactics, weather, ambush, co-op, duels all apply); win = annihilation or morale rout. AI-vs-AI → strategic auto-resolve with wall factor 1.
+- Aftermath: winner re-enters `state.armies` and continues its original march; loser routs (officers captured by winner); retreat merges the attacker home and the defender marches on.
+- `battleRound`/`autoTactic`/`syncAggregates`/hex layer parameterized via a `def = city ?? defArmy` accessor; UI shows 野戰 label and 無城壘 pill.
+
 ## Historical sources & provenance
 
 Every event and uncertain datum is tagged:

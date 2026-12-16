@@ -36,17 +36,17 @@ function bestCommander(state, officers) {
   return list.sort((a, b) => b.stats.lead - a.stats.lead)[0] ?? null;
 }
 
-export function createBattle(state, army) {
-  const city = state.cities[army.target];
+export function createBattle(state, army, defArmy = null) {
+  const city = defArmy ? null : state.cities[army.target];
   if (!army.comp) army.comp = buildComp(army.troops || 0, army.state, "late");
-  if (!city.comp) city.comp = buildComp(city.troops || 0, city.state, "late");
+  if (city && !city.comp) city.comp = buildComp(city.troops || 0, city.state, "late");
   // Defender field army = sum of its officers' command caps; the excess
   // garrison is militia (returns on successful defense, disperses on capture).
   // Keeps sieges winnable once recruit pools outgrow field armies.
-  const defOfficers = (city.officers || []).filter((id) => state.officers[id]?.status === "active");
+  const defOfficers = city ? (city.officers || []).filter((id) => state.officers[id]?.status === "active") : [];
   const fieldCap = Math.max(armyCap(state, defOfficers), 5000);
   let militia = 0;
-  if (city.troops > fieldCap) {
+  if (city && city.troops > fieldCap) {
     militia = city.troops - fieldCap;
     const f = fieldCap / city.troops;
     for (const k of Object.keys(city.comp)) city.comp[k] = round(city.comp[k] * f);
@@ -55,12 +55,13 @@ export function createBattle(state, army) {
     if (big) city.comp[big] += drift;
     city.troops = compTotal(city.comp);
   }
-  const defenderCommander = city.governor ? state.officers[city.governor] : bestCommander(state, city.officers);
+  const defenderCommander = defArmy ? state.officers[defArmy.commander] : (city.governor ? state.officers[city.governor] : bestCommander(state, city.officers));
   const weather = pick(state, WEATHERS);
   const battle = {
     id: `battle_${state.turn}_${army.id}`,
-    army, cityId: city.id,
-    attackerState: army.state, defenderState: city.state,
+    army, defArmy, kind: defArmy ? "field" : "siege",
+    terrain: city?.terrain ?? "plain", cityId: city?.id ?? null,
+    attackerState: army.state, defenderState: defArmy ? defArmy.state : city.state,
     round: 0, maxRounds: 12, concluded: false, result: null,
     militia,
     weather, log: [],
@@ -69,9 +70,11 @@ export function createBattle(state, army) {
     attackerCommander: state.officers[army.commander] ?? null,
     defenderCommander,
     playerAttacker: army.state === state.playerState,
-    playerDefender: city.state === state.playerState,
+    playerDefender: defArmy ? defArmy.state === state.playerState : city.state === state.playerState,
   };
-  battle.log.push(`${weather.name}。${state.officers[army.commander]?.name ?? "攻軍"}攻${city.name}，守將${defenderCommander?.name ?? "無"}。地形${city.terrain}。`);
+  battle.log.push(defArmy
+    ? `${weather.name}。${state.officers[army.commander]?.name ?? "攻軍"}與${defenderCommander?.name ?? "敵"}野戰於途。地形${battle.terrain}。`
+    : `${weather.name}。${state.officers[army.commander]?.name ?? "攻軍"}攻${city.name}，守將${defenderCommander?.name ?? "無"}。地形${city.terrain}。`);
   return battle;
 }
 
@@ -87,22 +90,24 @@ function supplyFactor(army) {
 
 export function autoTactic(state, battle, side) {
   const army = battle.army;
-  const city = state.cities[battle.cityId];
+  const city = battle.cityId ? state.cities[battle.cityId] : null;
+  const def = city ?? battle.defArmy;
+  const terrainKey = city?.terrain ?? battle.terrain ?? "plain";
   if (side === "attacker") {
     const cmd = battle.attackerCommander;
-    const ratio = army.troops / Math.max(1, city.troops);
+    const ratio = army.troops / Math.max(1, def.troops);
     if (army.morale < 20 || army.troops < 1500 || (ratio < 0.5 && battle.round > 3)) return "retreat";
     if (army.food <= 0 && battle.round > 2) return "retreat";
     if (cmd && cmd.stats.int > 82 && chance(state, 0.5)) return cmd.traits.includes("神算") ? "stratagem" : (chance(state, 0.5) ? "fire" : "stratagem");
-    if (ratio > 1.4 && cmd && cmd.stats.war > 80 && city.terrain === "plain") return "charge";
+    if (ratio > 1.4 && cmd && cmd.stats.war > 80 && terrainKey === "plain") return "charge";
     if (battle.wallBreached) return "assault";
     return chance(state, 0.6) ? "assault" : "charge";
   }
   const cmd = battle.defenderCommander;
-  const ratio = city.troops / Math.max(1, army.troops);
+  const ratio = def.troops / Math.max(1, army.troops);
   if (cmd && cmd.stats.int > 85 && chance(state, 0.35)) return "stratagem";
   if (ratio > 1.5 && chance(state, 0.4)) return "sortie";
-  if (city.defense > 50 && !battle.wallBreached) return "hold";
+  if ((city?.defense ?? 0) > 50 && !battle.wallBreached) return "hold";
   return chance(state, 0.5) ? "hold" : "sortie";
 }
 
@@ -110,12 +115,15 @@ export function autoTactic(state, battle, side) {
 export function battleRound(state, battle, attackerTactic) {
   if (battle.concluded) return battle;
   const army = battle.army;
-  const city = state.cities[battle.cityId];
+  const city = battle.cityId ? state.cities[battle.cityId] : null;
+  const def = city ?? battle.defArmy;
+  const label = city?.name ?? "野戰";
+  const terrainKey = city?.terrain ?? battle.terrain ?? "plain";
   battle.round += 1;
   const aTactic = attackerTactic ?? autoTactic(state, battle, "attacker");
   const dTactic = battle.playerDefender ? (battle.defenderTactic ?? autoTactic(state, battle, "defender")) : autoTactic(state, battle, "defender");
   battle.attackerTactic = aTactic; battle.defenderTactic = dTactic;
-  const terrain = TERRAIN_EFFECTS[city.terrain] ?? TERRAIN_EFFECTS.plain;
+  const terrain = TERRAIN_EFFECTS[terrainKey] ?? TERRAIN_EFFECTS.plain;
   const weather = battle.weather;
   const aCmd = battle.attackerCommander, dCmd = battle.defenderCommander;
   const lines = [];
@@ -133,11 +141,11 @@ export function battleRound(state, battle, attackerTactic) {
 
   // ---- attacker strikes defender ----
   let aDamage = 0, aMoraleHit = 0, wallHit = 0;
-  const aBase = army.troops * 0.062 * compAttack(army.comp) * compTerrain(army.comp, city.terrain) / compDefense(city.comp);
+  const aBase = army.troops * 0.062 * compAttack(army.comp) * compTerrain(army.comp, def.terrain) / compDefense(def.comp);
   const aLead = commanderFactor(aCmd, "battleLead");
   const aMorale = 0.5 + army.morale / 100;
   const aTrain = 0.6 + army.training / 200;
-  const wallFactor = battle.wallBreached ? 1.0 : clamp(1 - city.defense / 180, 0.35, 1) * (city.terrain === "pass" ? 0.85 : 1);
+  const wallFactor = !city ? 1 : battle.wallBreached ? 1.0 : clamp(1 - def.defense / 180, 0.35, 1) * (terrainKey === "pass" ? 0.85 : 1);
   const supply = supplyFactor(army);
 
   if (aTactic === "assault") {
@@ -164,12 +172,12 @@ export function battleRound(state, battle, attackerTactic) {
     }
   } else if (aTactic === "fire") {
     const aInt = aCmd ? aCmd.stats.int : 50;
-    const fireMult = (weather.fire ?? 1) * (city.terrain === "forest" ? 1.4 : city.terrain === "plain" ? 1.15 : city.terrain === "river" ? 0.6 : 1);
+    const fireMult = (weather.fire ?? 1) * (def.terrain === "forest" ? 1.4 : def.terrain === "plain" ? 1.15 : def.terrain === "river" ? 0.6 : 1);
     const success = clamp(0.4 + aInt / 200, 0.15, 0.85) * traitMult(aCmd, "stratagem");
     if (chance(state, success) && fireMult > 0.5) {
       aDamage = aBase * aLead * 1.6 * fireMult * aMorale * wallFactor * supply * jitter(state);
       aMoraleHit = 16;
-      lines.push(`火攻得手，${city.name}營寨火起！`);
+      lines.push(`火攻得手，${label}營寨火起！`);
     } else {
       aDamage = aBase * 0.25 * wallFactor * jitter(state);
       lines.push(`火攻不順（${weather.name}）。`);
@@ -180,25 +188,25 @@ export function battleRound(state, battle, attackerTactic) {
   }
 
   aDamage = round(aDamage);
-  setTroops(city, Math.max(0, city.troops - aDamage));
-  city.morale = clamp(city.morale - aMoraleHit - round(aDamage / Math.max(1, city.troops + aDamage) * 25), 0, 100);
-  city.defense = clamp(city.defense - wallHit, 0, 100);
-  if (city.defense <= 0 && !battle.wallBreached) { battle.wallBreached = true; lines.push(`${city.name}城防崩潰，城牆 breached！`); }
+  setTroops(def, Math.max(0, def.troops - aDamage));
+  def.morale = clamp(def.morale - aMoraleHit - round(aDamage / Math.max(1, def.troops + aDamage) * 25), 0, 100);
+  if (city) city.defense = clamp(city.defense - wallHit, 0, 100);
+  if (city && city.defense <= 0 && !battle.wallBreached) { battle.wallBreached = true; lines.push(`${label}城防崩潰，城牆 breached！`); }
   lines.push(`攻軍${ATTACK_TACTICS[aTactic].name}，殺敵${aDamage}。`);
 
   // ---- defender strikes attacker ----
   let dDamage = 0;
-  const dBase = city.troops * 0.058 * compAttack(city.comp) * compTerrain(city.comp, city.terrain) / compDefense(army.comp);
+  const dBase = def.troops * 0.058 * compAttack(def.comp) * compTerrain(def.comp, terrainKey) / compDefense(army.comp);
   const dLead = commanderFactor(dCmd, "battleLead");
-  const dMorale = 0.5 + city.morale / 100;
-  const dTrain = 0.6 + city.training / 200;
+  const dMorale = 0.5 + def.morale / 100;
+  const dTrain = 0.6 + def.training / 200;
   const defTerrain = terrain.defense;
   if (dTactic === "hold") {
     dDamage = dBase * 0.45 * dLead * dMorale * defTerrain * jitter(state);
-    city.morale = clamp(city.morale + 2, 0, 100);
+    def.morale = clamp(def.morale + 2, 0, 100);
   } else if (dTactic === "sortie") {
     dDamage = dBase * 1.15 * dLead * dMorale * jitter(state);
-    setTroops(city, round(city.troops * 0.99));
+    setTroops(def, round(def.troops * 0.99));
   } else if (dTactic === "stratagem") {
     const dInt = dCmd ? dCmd.stats.int : 50;
     const aInt = aCmd ? aCmd.stats.int : 50;
@@ -211,7 +219,7 @@ export function battleRound(state, battle, attackerTactic) {
     }
   } else if (dTactic === "charge") {
     dDamage = dBase * 1.3 * dLead * dMorale * terrain.charge * traitMult(dCmd, "charge") * jitter(state);
-    setTroops(city, round(city.troops * 0.98));
+    setTroops(def, round(def.troops * 0.98));
   }
   // attacker charge risk: takes extra
   if (aTactic === "charge") dDamage *= 1.2;
@@ -225,7 +233,7 @@ export function battleRound(state, battle, attackerTactic) {
     const aWar = aCmd.stats.war * traitMult(aCmd, "charge") * jitter(state, 0.2);
     const dWar = dCmd.stats.war * traitMult(dCmd, "charge") * jitter(state, 0.2);
     if (aWar > dWar) {
-      city.morale = clamp(city.morale - 12, 0, 100);
+      def.morale = clamp(def.morale - 12, 0, 100);
       dCmd.wounded = 2;
       lines.push(`單挑！${aCmd.name}勝${dCmd.name}，守軍奪氣。`);
     } else {
@@ -239,21 +247,44 @@ export function battleRound(state, battle, attackerTactic) {
 
   // ---- conclusion ----
   if (army.troops <= 500 || army.morale <= 5) { battle.concluded = true; battle.result = "defender"; }
-  else if (city.troops <= 500 || city.morale <= 5) { battle.concluded = true; battle.result = "attacker"; }
+  else if (def.troops <= 500 || def.morale <= 5) { battle.concluded = true; battle.result = "attacker"; }
   else if (battle.starving >= 2) { battle.concluded = true; battle.result = "retreat"; battle.log.push("攻軍糧盡，被迫撤退。"); }
   else if (battle.round >= battle.maxRounds) { battle.concluded = true; battle.result = "retreat"; battle.log.push("久攻不下，攻軍撤退。"); }
 
   if (battle.concluded) {
-    const label = battle.result === "attacker" ? `${city.name}陷落！` : battle.result === "defender" ? "攻軍潰敗！" : "攻軍撤退。";
-    battle.log.push(`戰畢：${label}`);
+    const endLabel = battle.result === "attacker" ? `${label}陷落！` : battle.result === "defender" ? "攻軍潰敗！" : "攻軍撤退。";
+    battle.log.push(`戰畢：${endLabel}`);
   }
   return battle;
 }
 
 export function finalizeBattle(state, battle) {
   const army = battle.army;
-  const city = state.cities[battle.cityId];
+  const city = battle.cityId ? state.cities[battle.cityId] : null;
   const result = battle.result;
+  if (battle.kind === "field") {
+    const winner = result === "attacker" ? army : battle.defArmy;
+    const loser = result === "attacker" ? battle.defArmy : army;
+    const cont = (w) => { w.turnsLeft = 1; w.status = "marching"; if (!state.armies.some((x) => x.id === w.id)) state.armies.push(w); };
+    if (result === "retreat") {
+      const home = state.cities[army.from];
+      const fb = home && home.state === army.state ? home : citiesOf(state, army.state)[0];
+      if (fb) {
+        mergeComp(fb.comp, army.comp); fb.troops = compTotal(fb.comp); fb.food += army.food;
+        for (const id of army.officers) { const o = state.officers[id]; if (o) { o.status = "active"; o.location = fb.id; o.acted = false; if (!fb.officers.includes(id)) fb.officers.push(id); } }
+      }
+      state.armies = state.armies.filter((x) => x.id !== army.id);
+      log(state, `${state.officers[army.commander]?.name ?? "攻軍"}野戰撤退。`, "battle");
+      cont(battle.defArmy);
+    } else {
+      for (const id of loser.officers) { const o = state.officers[id]; if (o && o.status === "active") { o.status = "captured"; o.capturedBy = winner.state; o.loyalty = clamp(o.loyalty - 20, 0, 100); } }
+      state.armies = state.armies.filter((x) => x.id !== loser.id);
+      log(state, `${state.officers[winner.commander]?.name ?? "軍"}野戰勝，${state.officers[loser.commander]?.name ?? "敵"}軍潰散被俘。`, "battle");
+      cont(winner);
+    }
+    battle.finalized = true;
+    return battle;
+  }
   const attackerState = battle.attackerState;
 
   if (result === "attacker") {
@@ -309,8 +340,8 @@ export function finalizeBattle(state, battle) {
   return battle;
 }
 
-export function autoResolveBattle(state, army) {
-  const battle = createBattle(state, army);
+export function autoResolveBattle(state, army, defArmy = null) {
+  const battle = createBattle(state, army, defArmy);
   let guard = 0;
   while (!battle.concluded && guard < 30) {
     battleRound(state, battle, autoTactic(state, battle, "attacker"));

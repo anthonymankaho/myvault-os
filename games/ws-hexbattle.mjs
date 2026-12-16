@@ -61,7 +61,9 @@ function nextRoll(state) {
 }
 
 export function createHexBattle(state, battle) {
-  const city = state.cities[battle.cityId];
+  const city = battle.cityId ? state.cities[battle.cityId] : null;
+  const defArmy = battle.defArmy ?? null;
+  const defSide = city ?? defArmy;
   const army = battle.army;
   const hb = {
     battle, grid: [], units: [], round: 1,
@@ -69,22 +71,22 @@ export function createHexBattle(state, battle) {
     policy: null, duel: null,
     selected: null, reachable: [], targets: [], log: [],
     concluded: false, result: null, retreat: false, starving: 0,
-    fort: { c: HEX_COLS - 2, r: Math.floor(HEX_ROWS / 2), defense: city.defense },
+    fort: city ? { c: HEX_COLS - 2, r: Math.floor(HEX_ROWS / 2), defense: city.defense } : null,
     maxRounds: 10,
     playerSide: battle.playerAttacker ? "att" : "def",
   };
   for (let r = 0; r < HEX_ROWS; r++) {
     const row = [];
-    for (let c = 0; c < HEX_COLS; c++) row.push(terrainFor(state, city.terrain));
+    for (let c = 0; c < HEX_COLS; c++) row.push(terrainFor(state, city?.terrain ?? "plain"));
     hb.grid.push(row);
   }
-  hb.grid[hb.fort.r][hb.fort.c] = city.terrain === "pass" ? "pass" : "plain";
+  if (hb.fort) hb.grid[hb.fort.r][hb.fort.c] = city.terrain === "pass" ? "pass" : "plain";
 
   let uid = 0;
   const mkUnit = (side, type, troops, officerId, isCmd, c, r) => ({
     id: `u${uid++}`, side, type, troops, officerId, isCmd, vices: [],
-    morale: side === "att" ? army.morale : city.morale,
-    training: side === "att" ? army.training : city.training,
+    morale: side === "att" ? army.morale : defSide.morale,
+    training: side === "att" ? army.training : defSide.training,
     c, r, moved: false, acted: false, hidden: false,
   });
   // RTK8-style per-general units: troop-type chunks keep the composition, and
@@ -107,8 +109,8 @@ export function createHexBattle(state, battle) {
     if (mine[0]) mine[0].isCmd = true;
   };
   buildSide("att", army.comp, [army.commander, ...(army.officers || []).filter((id) => id !== army.commander)], army.troops, (i) => [0, clamp(1 + i * 2, 0, HEX_ROWS - 1)]);
-  buildSide("def", city.comp, [battle.defenderCommander?.id, ...(city.officers || []).filter((id) => id !== battle.defenderCommander?.id)].filter(Boolean), city.troops, (i) => [HEX_COLS - 3, clamp(1 + i * 2, 0, HEX_ROWS - 1)]);
-  hb.log.push(`戰棋戰場：${city.name}。${battle.weather.name}。攻方自左入，守方護城壘。`);
+  buildSide("def", defSide.comp, [battle.defenderCommander?.id, ...(defSide.officers || []).filter((id) => id !== battle.defenderCommander?.id)].filter(Boolean), defSide.troops, (i) => [HEX_COLS - 3, clamp(1 + i * 2, 0, HEX_ROWS - 1)]);
+  hb.log.push(`戰棋戰場：${city?.name ?? "野戰"}。${battle.weather.name}。攻方自左入，${city ? "守方護城壘" : "守方自右入"}。`);
   syncAggregates(state, hb);
   return hb;
 }
@@ -132,15 +134,16 @@ export function unitOfficer(state, u) {
 
 export function syncAggregates(state, hb) {
   const army = hb.battle.army;
-  const city = state.cities[hb.battle.cityId];
+  const city = hb.battle.cityId ? state.cities[hb.battle.cityId] : null;
+  const defSide = city ?? hb.battle.defArmy;
   hb.units = hb.units.filter((u) => u.troops > 0);
   const att = hb.units.filter((u) => u.side === "att");
   const def = hb.units.filter((u) => u.side === "def");
   army.troops = att.reduce((s, u) => s + u.troops, 0);
   army.morale = att.length ? round(att.reduce((s, u) => s + u.morale, 0) / att.length) : 0;
-  city.troops = def.reduce((s, u) => s + u.troops, 0);
-  city.morale = def.length ? round(def.reduce((s, u) => s + u.morale, 0) / def.length) : 0;
-  city.defense = hb.fort.defense;
+  defSide.troops = def.reduce((s, u) => s + u.troops, 0);
+  defSide.morale = def.length ? round(def.reduce((s, u) => s + u.morale, 0) / def.length) : 0;
+  if (city && hb.fort) city.defense = hb.fort.defense;
   // rebuild compositions from live units so the strategic layer stays consistent
   const rebuild = (units) => {
     const comp = {};
@@ -148,7 +151,7 @@ export function syncAggregates(state, hb) {
     return comp;
   };
   army.comp = rebuild(att);
-  city.comp = rebuild(def);
+  defSide.comp = rebuild(def);
 }
 
 const unitAt = (hb, c, r) => hb.units.find((u) => u.c === c && u.r === r && u.troops > 0);
@@ -245,7 +248,7 @@ export function hexReachable(state, hb, u) {
       if (seen.has(key) && seen.get(key) <= ncost) continue;
       seen.set(key, ncost);
       const occupant = unitAt(hb, nc, nr);
-      const isFort = nc === hb.fort.c && nr === hb.fort.r;
+      const isFort = hb.fort && nc === hb.fort.c && nr === hb.fort.r;
       if (occupant && !(occupant.hidden && occupant.side !== u.side)) continue; // hidden foes don't block
       if (isFort && !(u.side === "att" && hb.fort.defense <= 0)) continue; // fort blocks until breached
       out.push([nc, nr]);
@@ -259,7 +262,7 @@ export function hexAttackTargets(state, hb, u) {
   if (u.acted) return [];
   const range = RANGE[u.type] ?? 1;
   const targets = hb.units.filter((t) => t.side !== u.side && t.troops > 0 && !t.hidden && hexDist(u.c, u.r, t.c, t.r) <= range);
-  if (u.side === "att" && hexDist(u.c, u.r, hb.fort.c, hb.fort.r) <= range) targets.push({ fort: true, c: hb.fort.c, r: hb.fort.r });
+  if (hb.fort && u.side === "att" && hexDist(u.c, u.r, hb.fort.c, hb.fort.r) <= range) targets.push({ fort: true, c: hb.fort.c, r: hb.fort.r });
   return targets;
 }
 
@@ -267,9 +270,9 @@ export function hexMove(state, hb, u, c, r) {
   u.c = c; u.r = r; u.moved = true;
   hb.log.push(`${nameOf(state, u)}移動至(${c},${r})。`);
   revealAround(state, hb, u);
-  if (u.side === "att" && c === hb.fort.c && r === hb.fort.r && hb.fort.defense <= 0) {
+  if (hb.fort && u.side === "att" && c === hb.fort.c && r === hb.fort.r && hb.fort.defense <= 0) {
     hb.concluded = true; hb.result = "attacker";
-    hb.log.push(`攻軍入城壘，${state.cities[hb.battle.cityId].name}陷落！`);
+    hb.log.push(`攻軍入城壘，${state.cities[hb.battle.cityId]?.name ?? ""}陷落！`);
   }
   syncAggregates(state, hb);
   checkConclusion(state, hb);
@@ -299,7 +302,7 @@ export function hexTactic(state, hb, u) {
 
 export function hexAttack(state, hb, u, target, tactic = "assault") {
   u.acted = true; u.moved = true;
-  const city = state.cities[hb.battle.cityId];
+  const city = hb.battle.cityId ? state.cities[hb.battle.cityId] : null;
   if (target.fort) {
     const dmg = round(u.troops * 0.02 * (0.6 + unitStats(state, u).lead / 100) * jitter(state));
     hb.fort.defense = clamp(hb.fort.defense - dmg, 0, 100);
@@ -502,7 +505,7 @@ export function checkConclusion(state, hb) {
   if (hb.concluded) return hb;
   const att = hb.units.filter((u) => u.side === "att" && u.troops > 0);
   const def = hb.units.filter((u) => u.side === "def" && u.troops > 0);
-  const onFort = att.some((u) => u.c === hb.fort.c && u.r === hb.fort.r);
+  const onFort = hb.fort && att.some((u) => u.c === hb.fort.c && u.r === hb.fort.r);
   if (onFort || def.length === 0) { hb.concluded = true; hb.result = "attacker"; }
   else if (att.length === 0) { hb.concluded = true; hb.result = "defender"; }
   else if (hb.retreat) { hb.concluded = true; hb.result = "retreat"; }
