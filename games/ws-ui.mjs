@@ -13,7 +13,7 @@ import {
 import { DIPLOMACY_ACTIONS, DEBATE_CARDS, debateRound } from "./ws-diplomacy.mjs";
 import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
-import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS } from "./ws-hexbattle.mjs";
+import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS, hexTacticOptions } from "./ws-hexbattle.mjs";
 import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder } from "./ws-court.mjs";
 import { checkBattleEvents } from "./ws-events.mjs";
 import { SaveManager, localStorageAdapter } from "./ws-save.mjs";
@@ -706,7 +706,7 @@ function openDomestic(cityId, preset) {
       <div class="opt-grid">${Object.entries(DOMESTIC).map(([k, d]) => `<button class="opt ${k === action ? "sel" : ""}" data-act="${k}"><div class="t">${d.name}</div><div class="d">${d.desc}${d.gold ? " ・" + d.gold + "金" : ""}${d.food ? " ・" + d.food + "糧" : ""}</div></button>`).join("")}</div>
     </div>
     <div class="field"><label>執行武將 Officer</label><select id="dom-officer">${officers.map((o) => `<option value="${o.id}" ${o.id === officerId ? "selected" : ""}>${esc(o.name)}（政${o.stats.pol} 魅${o.stats.cha} 統${o.stats.lead}）</option>`).join("")}</select></div>
-    ${action === "recruit" ? `<div class="field"><label>兵種 Troop Type（徵兵上限＝人口20%＝${fmt(troopCap(c))}，現駐兵${fmt(c.troops)}；特殊兵種只限本國）</label><div class="opt-grid">${Object.values(TROOP_TYPES).filter((t) => !t.states || t.states.includes(ui.state.playerState)).map((t) => `<button class="opt ${t.id === troopType ? "sel" : ""}" data-tt="${t.id}"><div class="t">${t.name}${t.rating ? ` <span class="pill">評${t.rating}</span>` : ""}</div><div class="d">攻×${t.attack} 防×${t.defense}・${t.gold}金/${t.food}糧（每千）</div></button>`).join("")}</div></div>` : ""}
+    ${action === "recruit" ? `<div class="field"><label>兵種 Troop Type（徵兵上限＝人口20%＝${fmt(troopCap(c))}，現駐兵${fmt(c.troops)}；特殊兵種只限本國）</label><div class="opt-grid">${Object.values(TROOP_TYPES).filter((t) => !t.states || t.states.includes(ui.state.playerState)).map((t) => { const blocked = t.riverOnly && c.terrain !== "river"; return `<button class="opt ${t.id === troopType ? "sel" : ""}" data-tt="${t.id}" ${blocked ? "disabled" : ""}><div class="t">${t.name}${t.rating ? ` <span class="pill">評${t.rating}</span>` : ""}${blocked ? ` <span class="pill" style="color:#f0a0a0">限水鄉</span>` : ""}</div><div class="d">攻×${t.attack} 防×${t.defense}・${t.gold}金/${t.food}糧（每千）</div></button>`; }).join("")}</div></div>` : ""}
     <div id="dom-result">${lastResult}</div>`;
   const wire = (el) => {
     el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => { action = b.dataset.act; refresh(); }));
@@ -1055,6 +1055,7 @@ function openHelp() {
       <b style="color:var(--bronze2)">領軍</b>：任何武將皆可為主帥（無統率門檻）。<b>領兵上限</b>：爵位 王20,000／公16,000／伯14,000／侯12,000；官位 相國10,000→郎中2,000；無爵無官1,000；全軍上限＝各將之和。<br>
       <b style="color:var(--bronze2)">戰棋升級</b>：部隊以<b>武將為單位</b>（多餘武將任副將，副將能力¼计入、特技共享）；開戰前<b>軍議</b>佈陣＋方針（突擊/穩守/計略）；<b>單挑</b>為互動小遊戲（猛攻剋佯攻、佯攻剋固守、固守剋猛攻；HP歸零部隊潰滅）；林／山地可<b>埋伏</b>（首擊×1.3）；相鄰友軍夾擊觸發<b>連攜</b>（每鄰+15%，上限2）。<br>
       <b style="color:var(--bronze2)">經濟</b>：人口／金／糧規模×10（兵力不變），徵兵上限＝人口×20%。<br>
+      <b style="color:var(--bronze2)">水戰</b>：水軍只限水鄉城市造船徵募；攻水鄉城而水軍&lt;30%則渡河士氣-10；遭遇戰任一方有水軍→水偏棋盤（水戰）；水軍在水格可用衝撞（×1.4自損1%）與火船（對水軍×1.8、天氣節制）。<br>
       <b style="color:var(--bronze2)">舌戰</b>：玩家遣使說服／同盟／互不侵犯／通商／合縱／勸降時開舌戰小遊戲：義剋利、利剋情、情剋威、威剋義；折敵詞鋒至零或五回合佔上風則行動必成，敗則不成；可罷論。AI 外交仍用公式。<br>
       <b style="color:var(--bronze2)">計略</b>：流言／破壞／離間，智力較量。<br>
       <b style="color:var(--bronze2)">存檔</b>：3 手動存檔位＋自動存檔，可匯出／匯入 JSON。<br><br>
@@ -1151,7 +1152,7 @@ function renderHexModal() {
   const att = hb.units.filter((u) => u.side === "att").reduce((a, u) => a + u.troops, 0);
   const def = hb.units.filter((u) => u.side === "def").reduce((a, u) => a + u.troops, 0);
   el.innerHTML = `<div class="modal wide">
-    <div class="modal-head"><h3>戰棋・${esc(label)} <span class="weather-tag">${b.weather.name}・第${hb.round}回合・${hb.concluded ? "戰畢" : hb.phase === "council" ? "軍議佈陣" : "你的回合"}</span></h3></div>
+    <div class="modal-head"><h3>戰棋・${esc(label)} <span class="weather-tag">${b.weather.name}${b.naval ? "・水戰" : ""}・第${hb.round}回合・${hb.concluded ? "戰畢" : hb.phase === "council" ? "軍議佈陣" : "你的回合"}</span></h3></div>
     <div class="modal-body">
       <div class="cmd-row" style="margin:0 0 8px">
         <span class="pill" style="color:${stateColor(b.attackerState)}">攻 ${fmt(att)}</span>
@@ -1165,7 +1166,7 @@ function renderHexModal() {
         ${hb.concluded ? `<button class="btn btn-primary" id="hex-done">繼續 ▶</button>`
         : hb.phase === "council" ? `${Object.entries(POLICIES).map(([k, v]) => `<button class="btn btn-sm ${hb.policy === k ? "sel" : ""}" data-policy="${k}" title="${v.desc}">${v.name}</button>`).join("")}<button class="btn btn-primary" id="hex-start">開戰 ▶</button><span class="hint">軍議：點己方棋子→點綠區格佈陣；選方針後開戰。</span>`
         : `<button class="btn btn-primary" id="hex-end">結束回合 ▶</button><button class="btn btn-danger" id="hex-retreat">撤退</button><button class="btn" id="hex-auto">快速結算</button>
-          ${hb.selected && hb.selected.side === playerSide && hb.targets.length ? `<span class="hint">戰法:</span>${Object.entries(HEX_TACTICS).map(([k, v]) => `<button class="btn btn-sm ${(hb.tactic ?? "assault") === k ? "sel" : ""}" data-htactic="${k}" title="${v.desc}">${v.name}</button>`).join("")}` : ""}
+          ${hb.selected && hb.selected.side === playerSide && hb.targets.length ? `<span class="hint">戰法:</span>${hexTacticOptions(s, hb, hb.selected).map((k) => `<button class="btn btn-sm ${(hb.tactic ?? "assault") === k ? "sel" : ""}" data-htactic="${k}" title="${HEX_TACTICS[k].desc}">${HEX_TACTICS[k].name}</button>`).join("")}` : ""}
           ${hb.selected && hb.selected.side === playerSide ? `<button class="btn btn-sm" id="hex-duel">單挑</button><button class="btn btn-sm" id="hex-hide">埋伏</button><span class="pill">領兵上限${fmt(commandCap(s, hb.selected.officerId))}</span>` : ""}`}
       </div>
       ${hb.concluded ? `<div class="result-msg ${hb.result === "attacker" ? (playerSide === "att" ? "ok" : "no") : (playerSide === "att" ? "no" : "ok")}">戰畢：${hb.result === "attacker" ? label + (city ? "陷落" : "勝") : hb.result === "defender" ? "攻軍潰敗" : "攻軍撤退"}。</div>` : ""}

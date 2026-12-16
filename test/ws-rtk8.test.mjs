@@ -416,3 +416,74 @@ test("AI-vs-AI field battle auto-resolves", () => {
   assert.ok(b.concluded);
   assert.ok(["attacker", "defender", "retreat"].includes(b.result));
 });
+
+// ---- P3: naval layer (水戰) ----
+import { develop as dev2, officersOf as officersOf2, attack as attack2 } from "../games/ws-engine.mjs";
+import { hexTacticOptions } from "../games/ws-hexbattle.mjs";
+
+test("navy recruitable only at river cities", () => {
+  const s = createGame("changping", "qin", "normal", 55);
+  const city = s.cities.xianyang;
+  const off = officersOf2(s, "qin").find((o) => o.location === "xianyang" && o.status === "active");
+  city.gold = 100000; city.food = 100000;
+  off.acted = false;
+  const bad = dev2(s, "xianyang", "recruit", off.id, "navy");
+  assert.equal(bad.ok, false);
+  city.terrain = "river";
+  off.acted = false;
+  const good = dev2(s, "xianyang", "recruit", off.id, "navy");
+  assert.ok(good.ok, good.reason);
+});
+
+test("river crossing: <30% navy loses 10 morale on arrival, >=30% clean", () => {
+  const mkAtk = (comp) => {
+    const s = createGame("changping", "chu", "normal", 55);
+    const troops = Object.values(comp).reduce((a, n) => a + n, 0);
+    const cmd = officersOf2(s, "chu").find((o) => o.status === "active");
+    cmd.location = "wan";
+    attack2(s, "wan", "ying", troops, cmd.id, [], null);
+    const a = s.armies[s.armies.length - 1];
+    a.comp = { ...comp }; a.troops = troops; a.morale = 75;
+    return s;
+  };
+  const s1 = mkAtk({ infantry: 15000 });
+  eTurn(s1);
+  const b1 = s1.pendingBattles[0];
+  assert.ok(b1);
+  assert.equal(b1.army.morale, 65);
+  const s2 = mkAtk({ infantry: 10000, navy: 5000 });
+  eTurn(s2);
+  const b2 = s2.pendingBattles[0];
+  assert.ok(b2);
+  assert.equal(b2.army.morale, 75);
+});
+
+test("naval encounters flag naval and bias the grid to water", () => {
+  const s = createGame("changping", "qin", "normal", 55);
+  const a = mkArmy(s, "fa", "qin", "shangyu", "yiyang", "baiqi");
+  a.comp = { infantry: 10000, navy: 5000 }; a.troops = 15000;
+  const d = mkArmy(s, "fb", "han", "yiyang", "shangyu", s.states.han.ruler);
+  s.armies.push(a, d);
+  eTurn(s);
+  const b = s.pendingBattles.find((x) => x.kind === "field");
+  assert.ok(b && b.naval);
+  const hb = createHexBattle(s, b);
+  const rivers = hb.grid.flat().filter((t) => t === "river").length;
+  assert.ok(rivers > 20, `river tiles ${rivers}`);
+});
+
+test("ram and fireship only for navy on water; ram self-loss applies", () => {
+  const f = fixture();
+  councilStart(f.s, f.hb, "assault");
+  const a = f.hb.units.find((u) => u.side === "att" && u.type === "infantry");
+  const d = f.hb.units.find((u) => u.side === "def");
+  a.c = 5; a.r = 4; d.c = 6; d.r = 4;
+  assert.ok(!hexTacticOptions(f.s, f.hb, a).includes("ram"));
+  a.type = "navy";
+  f.hb.grid[4][5] = "river"; f.hb.grid[4][6] = "river";
+  const opts = hexTacticOptions(f.s, f.hb, a);
+  assert.ok(opts.includes("ram") && opts.includes("fireship"));
+  const before = a.troops;
+  hAttack(f.s, f.hb, a, d, "ram");
+  assert.ok(a.troops < before);
+});

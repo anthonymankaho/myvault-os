@@ -60,6 +60,7 @@ export function createBattle(state, army, defArmy = null) {
   const battle = {
     id: `battle_${state.turn}_${army.id}`,
     army, defArmy, kind: defArmy ? "field" : "siege",
+    naval: defArmy ? ((army.comp?.navy ?? 0) > 0 || (defArmy.comp?.navy ?? 0) > 0) : (city?.terrain === "river"),
     terrain: city?.terrain ?? "plain", cityId: city?.id ?? null,
     attackerState: army.state, defenderState: defArmy ? defArmy.state : city.state,
     round: 0, maxRounds: 12, concluded: false, result: null,

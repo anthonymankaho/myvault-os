@@ -283,6 +283,7 @@ export function develop(state, cityId, type, officerId, troopType = "infantry") 
   if (type === "recruit") {
     const tt = TROOP_TYPES[troopType] ?? TROOP_TYPES.infantry;
     if (tt.states && !tt.states.includes(city.state)) return { ok: false, reason: `${tt.name}為特殊兵種，只限${tt.states.map((s) => STATES[s].name).join("／")}徵募。` };
+    if (tt.riverOnly && city.terrain !== "river") return { ok: false, reason: "水軍只限水鄉城市造船徵募。" };
     const cap = troopCap(city);
     const room = cap - city.troops;
     const desired = round((1500 + cha * 28 + pol * 8) * emperor);
@@ -622,6 +623,13 @@ function resolveArrivals(state) {
       state.armies = state.armies.filter((a) => a.id !== army.id);
     } else if (army.kind === "attack") {
       if (!target || !target.active) { disbandArmy(state, army); state.armies = state.armies.filter((a) => a.id !== army.id); continue; }
+      if (target.terrain === "river") {
+        const share = (army.comp?.navy ?? 0) / Math.max(1, army.troops);
+        if (share < 0.3) {
+          army.morale = clamp(army.morale - 10, 0, 100);
+          log(state, `${state.officers[army.commander]?.name ?? "攻軍"}渡河受擊，士氣-10（水軍不足三成）。`, "military");
+        }
+      }
       if (target.state === army.state) {
         // city changed hands to friendly — merge
         mergeComp(target.comp, army.comp); target.troops = compTotal(target.comp); target.food += army.food;

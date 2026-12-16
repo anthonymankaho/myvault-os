@@ -585,7 +585,7 @@ export const TROOP_TYPES = {
   cavalry: { id: "cavalry", name: "騎兵", en: "Cavalry", attack: 1.3, defense: 0.8, gold: 2000, food: 6500, terrain: { plain: 1.3, mountain: 0.7, pass: 0.75, river: 0.7, forest: 0.75 }, desc: "機動沖擊，平原加成；山地水鄉減效。趙胡服騎射。" },
   crossbow: { id: "crossbow", name: "弩兵", en: "Crossbow", attack: 1.15, defense: 1.15, gold: 1800, food: 5500, terrain: { plain: 1.0, mountain: 1.1, pass: 1.25, river: 1.0, forest: 0.9 }, desc: "強弩遠射，守城關隘加成。韓弩聞於天下。" },
   chariot: { id: "chariot", name: "車兵", en: "Chariot", attack: 1.25, defense: 0.9, gold: 2400, food: 7000, terrain: { plain: 1.35, mountain: 0.5, pass: 0.6, river: 0.5, forest: 0.5 }, desc: "春秋車戰主力，平原沖擊強，山地大減。" },
-  navy: { id: "navy", name: "水軍", en: "Navy", attack: 1.0, defense: 1.05, gold: 1900, food: 6000, terrain: { plain: 0.7, mountain: 0.5, pass: 0.6, river: 1.4, forest: 0.8 }, desc: "吳越水師，水鄉加成，陸戰減效。" },
+  navy: { id: "navy", name: "水軍", en: "Navy", riverOnly: true, attack: 1.0, defense: 1.05, gold: 1900, food: 6000, terrain: { plain: 0.7, mountain: 0.5, pass: 0.6, river: 1.4, forest: 0.8 }, desc: "吳越水師，水鄉加成，陸戰減效。" },
   elite: { id: "elite", name: "銳士", en: "Elite", attack: 1.35, defense: 1.25, gold: 3200, food: 8500, terrain: { plain: 1.1, mountain: 1.0, pass: 1.1, river: 0.9, forest: 1.0 }, desc: "精銳武卒（魏武卒、秦銳士、齊技擊），攻守俱強，價昂。" },
   // State-specific special troops (特殊兵種). `rating` = designer/user strength
   // grade; `states` restricts who may recruit them; mp/range feed the hex layer.

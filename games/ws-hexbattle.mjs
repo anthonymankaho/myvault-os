@@ -70,14 +70,14 @@ export function createHexBattle(state, battle) {
     phase: (battle.playerAttacker || battle.playerDefender) ? "council" : "player",
     policy: null, duel: null,
     selected: null, reachable: [], targets: [], log: [],
-    concluded: false, result: null, retreat: false, starving: 0,
+    concluded: false, result: null, retreat: false, starving: 0, naval: !!battle.naval,
     fort: city ? { c: HEX_COLS - 2, r: Math.floor(HEX_ROWS / 2), defense: city.defense } : null,
     maxRounds: 10,
     playerSide: battle.playerAttacker ? "att" : "def",
   };
   for (let r = 0; r < HEX_ROWS; r++) {
     const row = [];
-    for (let c = 0; c < HEX_COLS; c++) row.push(terrainFor(state, city?.terrain ?? "plain"));
+    for (let c = 0; c < HEX_COLS; c++) row.push(terrainFor(state, battle.naval ? "river" : (city?.terrain ?? "plain")));
     hb.grid.push(row);
   }
   if (hb.fort) hb.grid[hb.fort.r][hb.fort.c] = city.terrain === "pass" ? "pass" : "plain";
@@ -290,11 +290,20 @@ export const HEX_TACTICS = {
   charge: { name: "突擊", desc: "×1.3傷害、自損1.5%、反擊×1.2；平原/天氣加成。" },
   fire: { name: "火攻", desc: "智力判定；林/平原加成、雨/水減效；成×1.6+士氣16。" },
   stratagem: { name: "計略", desc: "智力較量；成×1.5+士氣14，敗×0.3。霧天加成。" },
+  ram: { name: "衝撞", desc: "水軍水格專用：×1.4、自損1%、反擊×1.1。" },
+  fireship: { name: "火船", desc: "水軍水格專用：對水軍×1.8、他×1.2；天氣節制；敗×0.25。" },
 };
+
+export function hexTacticOptions(state, hb, u) {
+  const opts = ["assault", "charge", "fire", "stratagem"];
+  if (u.type === "navy" && hb.grid[u.r][u.c] === "river") opts.push("ram", "fireship");
+  return opts;
+}
 
 export function hexTactic(state, hb, u) {
   const o = u.officerId ? unitOfficer(state, u) : null;
   const terr = hb.grid[u.r][u.c];
+  if (u.type === "navy" && terr === "river" && chance(state, 0.4)) return chance(state, 0.5) ? "fireship" : "ram";
   if (o && o.stats.int > 82 && chance(state, 0.5)) return terr === "forest" || terr === "plain" ? "fire" : "stratagem";
   if (o && o.stats.war > 80 && terr === "plain" && chance(state, 0.4)) return "charge";
   return "assault";
@@ -340,6 +349,12 @@ export function hexAttack(state, hb, u, target, tactic = "assault") {
     const ok = chance(state, clamp(0.45 + (aInt - dInt) / 150, 0.1, 0.9) * traitMult(aOff, "stratagem") * (weather.stratagem ?? 1));
     if (ok) { tacticMult = 1.5; extraMorale = 14; hb.log.push(`${nameOf(state, u)}計略成功，敵軍混亂！`); }
     else { tacticMult = 0.3; hb.log.push(`${nameOf(state, u)}計略為敵所識。`); }
+  } else if (tactic === "ram") {
+    tacticMult = 1.4; selfLoss = 0.01; counterMult = 1.1;
+  } else if (tactic === "fireship") {
+    const ok = chance(state, clamp(0.4 + aInt / 200, 0.15, 0.85)) && (weather.fire ?? 1) > 0.5;
+    if (ok) { tacticMult = target.type === "navy" ? 1.8 : 1.2; extraMorale = 12; hb.log.push(`火船突入，${nameOf(state, target)}舟艦火起！`); }
+    else { tacticMult = 0.25; hb.log.push(`火船不順（${weather.name ?? "晴"}）。`); }
   }
   if (tactic !== "assault") hb.log.push(`${nameOf(state, u)}用${HEX_TACTICS[tactic]?.name ?? "強攻"}。`);
   let dmg = round(u.troops * 0.09 * aLead * aMor * aTr * aType.attack * terrA / (dType.defense * terrD) * jitter(state) * policyFactor(hb, u.side, "deal") * policyFactor(hb, target.side, "take") * ambushMult * coop * tacticMult);

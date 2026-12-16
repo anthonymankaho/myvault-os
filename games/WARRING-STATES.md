@@ -106,6 +106,13 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - Cards 義>利>情>威>義; damage to resolve 詞鋒 = 15+(智+魅)/8 ×(辯士1.2/名士1.1); cycle winner full / loser 40% / tie 60%; resolve ≤0 or 5 rounds decides; win → `options.force="success"` guarantees the action, loss → `"fail"`.
 - `proposeDiplomacy` gained a `roll()` helper honoring `options.force` plus pre-gates; UI debate modal mirrors the duel overlay with 罷論 (abort, no cost).
 
+## P3 naval layer 水戰 (2026-12-16)
+
+- **Shipyards**: navy has `riverOnly: true` — recruitable only at river-terrain cities; recruit modal disables it elsewhere with a 限水鄉 pill.
+- **River crossing**: attacking a river-terrain city with <30% navy → arriving army morale −10 (渡河受擊); ≥30% crosses clean.
+- **Naval battles**: `battle.naval` when a field encounter involves navy on either side (or a siege at a river city); hex grid biases to water tiles; header shows 水戰.
+- **Naval tactics**: navy units on water tiles gain 衝撞 (ram ×1.4, self-loss 1%, counters ×1.1) and 火船 (fireship ×1.8 vs navy / ×1.2 otherwise, weather.fire-gated, fail ×0.25); `hexTacticOptions` gates the buttons; AI uses them at 40%.
+
 ## Historical sources & provenance
 
 Every event and uncertain datum is tagged:
