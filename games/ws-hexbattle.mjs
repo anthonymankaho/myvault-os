@@ -152,7 +152,37 @@ export function syncAggregates(state, hb) {
 }
 
 const unitAt = (hb, c, r) => hb.units.find((u) => u.c === c && u.r === r && u.troops > 0);
-const adjacentEnemy = (hb, u) => hexNeighbors(u.c, u.r).some(([c, r]) => { const t = unitAt(hb, c, r); return t && t.side !== u.side; });
+const adjacentEnemy = (hb, u) => hexNeighbors(u.c, u.r).some(([c, r]) => { const t = unitAt(hb, c, r); return t && t.side !== u.side && !t.hidden; });
+
+// ---- Ambush (埋伏): hide in forest/mountain; first strike reveals at ×1.3 ----
+export function hexHide(state, hb, u) {
+  if (hb.phase !== "player") return { ok: false, reason: "非戰鬥階段。" };
+  if (u.acted || u.moved) return { ok: false, reason: "本回合已行動。" };
+  const t = hb.grid[u.r][u.c];
+  if (t !== "forest" && t !== "mountain") return { ok: false, reason: "埋伏須在林／山地。" };
+  u.hidden = true; u.acted = true; u.moved = true;
+  hb.log.push(`${nameOf(state, u)}於${TERRAIN_HEX_LABEL[t]}埋伏。`);
+  return { ok: true };
+}
+
+// Co-op attack (連攜): +15% per visible ally adjacent to the target, max 2.
+export function coopBonus(hb, u, target) {
+  const n = hexNeighbors(target.c, target.r).filter(([c, r]) => {
+    const a = unitAt(hb, c, r);
+    return a && a.side === u.side && a.id !== u.id && !a.hidden;
+  }).length;
+  return 1 + 0.15 * Math.min(2, n);
+}
+
+function revealAround(state, hb, mover) {
+  for (const [c, r] of hexNeighbors(mover.c, mover.r)) {
+    const t = unitAt(hb, c, r);
+    if (t && t.hidden && t.side !== mover.side) {
+      t.hidden = false;
+      hb.log.push(`${nameOf(state, t)}伏兵現形！`);
+    }
+  }
+}
 
 // ---- Council (軍議): pre-battle deployment + policy ----
 export const COUNCIL_ZONES = { att: { c0: 0, c1: 2 }, def: { c0: HEX_COLS - 3, c1: HEX_COLS - 1 } };
@@ -216,7 +246,7 @@ export function hexReachable(state, hb, u) {
       seen.set(key, ncost);
       const occupant = unitAt(hb, nc, nr);
       const isFort = nc === hb.fort.c && nr === hb.fort.r;
-      if (occupant) continue; // cannot pass through units
+      if (occupant && !(occupant.hidden && occupant.side !== u.side)) continue; // hidden foes don't block
       if (isFort && !(u.side === "att" && hb.fort.defense <= 0)) continue; // fort blocks until breached
       out.push([nc, nr]);
       queue.push([nc, nr, ncost]);
@@ -228,7 +258,7 @@ export function hexReachable(state, hb, u) {
 export function hexAttackTargets(state, hb, u) {
   if (u.acted) return [];
   const range = RANGE[u.type] ?? 1;
-  const targets = hb.units.filter((t) => t.side !== u.side && t.troops > 0 && hexDist(u.c, u.r, t.c, t.r) <= range);
+  const targets = hb.units.filter((t) => t.side !== u.side && t.troops > 0 && !t.hidden && hexDist(u.c, u.r, t.c, t.r) <= range);
   if (u.side === "att" && hexDist(u.c, u.r, hb.fort.c, hb.fort.r) <= range) targets.push({ fort: true, c: hb.fort.c, r: hb.fort.r });
   return targets;
 }
@@ -236,6 +266,7 @@ export function hexAttackTargets(state, hb, u) {
 export function hexMove(state, hb, u, c, r) {
   u.c = c; u.r = r; u.moved = true;
   hb.log.push(`${nameOf(state, u)}移動至(${c},${r})。`);
+  revealAround(state, hb, u);
   if (u.side === "att" && c === hb.fort.c && r === hb.fort.r && hb.fort.defense <= 0) {
     hb.concluded = true; hb.result = "attacker";
     hb.log.push(`攻軍入城壘，${state.cities[hb.battle.cityId].name}陷落！`);
@@ -270,7 +301,11 @@ export function hexAttack(state, hb, u, target) {
   const aMor = 0.5 + u.morale / 100, dMor = 0.5 + target.morale / 100;
   const aTr = 0.6 + u.training / 200, dTr = 0.6 + target.training / 200;
   const terrA = aType.terrain[terrain] ?? 1, terrD = dType.terrain[terrain] ?? 1;
-  let dmg = round(u.troops * 0.09 * aLead * aMor * aTr * aType.attack * terrA / (dType.defense * terrD) * jitter(state) * policyFactor(hb, u.side, "deal") * policyFactor(hb, target.side, "take"));
+  let ambushMult = 1;
+  if (u.hidden) { u.hidden = false; ambushMult = 1.3; hb.log.push(`${nameOf(state, u)}伏兵突襲！`); }
+  const coop = coopBonus(hb, u, target);
+  if (coop > 1) hb.log.push(`連攜攻擊×${coop.toFixed(2)}！`);
+  let dmg = round(u.troops * 0.09 * aLead * aMor * aTr * aType.attack * terrA / (dType.defense * terrD) * jitter(state) * policyFactor(hb, u.side, "deal") * policyFactor(hb, target.side, "take") * ambushMult * coop);
   dmg = Math.max(1, dmg);
   target.troops = Math.max(0, target.troops - dmg);
   target.morale = clamp(target.morale - round(dmg / Math.max(1, target.troops + dmg) * 30) - 3, 0, 100);
@@ -391,9 +426,15 @@ export function hexAiPhase(state, hb, side) {
       hexAttack(state, hb, u, best);
       continue;
     }
+    // AI defenders may ambush in forest/mountain instead of advancing
+    const terr = hb.grid[u.r][u.c];
+    if (side === "def" && !u.hidden && (terr === "forest" || terr === "mountain") && chance(state, 0.3)) {
+      hexHide(state, hb, u);
+      continue;
+    }
     const reach = hexReachable(state, hb, u);
     if (reach.length) {
-      const enemies = hb.units.filter((x) => x.side !== side && x.troops > 0);
+      const enemies = hb.units.filter((x) => x.side !== side && x.troops > 0 && !x.hidden);
       const goal = side === "def" ? hb.fort : (enemies[0] ?? hb.fort);
       const bestHex = reach.sort((a, b) => hexDist(a[0], a[1], goal.c, goal.r) - hexDist(b[0], b[1], goal.c, goal.r))[0];
       hexMove(state, hb, u, bestHex[0], bestHex[1]);

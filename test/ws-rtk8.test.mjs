@@ -178,3 +178,62 @@ test("duelRound + finishDuel cycle returns to player phase", () => {
   assert.equal(hb.duel, null);
   assert.equal(hb.phase, "player");
 });
+
+// ---- Task 4: ambush (埋伏) + co-op attacks (連攜) ----
+import { hexHide, coopBonus, hexReachable, hexAttackTargets, hexAttack, hexMove } from "../games/ws-hexbattle.mjs";
+
+test("hexHide only on forest/mountain, consumes the action", () => {
+  const { s, hb } = fixture();
+  councilStart(s, hb, "assault");
+  const u = hb.units.find((x) => x.side === "att");
+  hb.grid[u.r][u.c] = "forest";
+  assert.ok(hexHide(s, hb, u).ok);
+  assert.equal(u.hidden, true);
+  assert.equal(u.acted, true);
+  const v = hb.units.find((x) => x.side === "att" && x.id !== u.id);
+  hb.grid[v.r][v.c] = "plain";
+  assert.equal(hexHide(s, hb, v).ok, false);
+});
+
+test("hidden enemies are not targetable and do not pin ZOC", () => {
+  const { s, hb } = fixture();
+  councilStart(s, hb, "assault");
+  const a = hb.units.find((x) => x.side === "att");
+  const d = hb.units.find((x) => x.side === "def");
+  d.c = a.c + 1; d.r = a.r;
+  d.hidden = true;
+  assert.ok(!hexAttackTargets(s, hb, a).some((t) => t.id === d.id));
+  const reach = hexReachable(s, hb, a);
+  assert.ok(reach.length > 1); // not pinned by hidden unit
+});
+
+test("ambush strike reveals and hits harder; co-op bonus scales with adjacent allies", () => {
+  const { s, hb } = fixture();
+  councilStart(s, hb, "assault");
+  const a = hb.units.find((x) => x.side === "att" && x.type === "infantry");
+  const d = hb.units.find((x) => x.side === "def");
+  d.c = 6; d.r = 4; a.c = 5; a.r = 4;
+  a.hidden = true;
+  const before = d.troops;
+  hexAttack(s, hb, a, d);
+  assert.equal(a.hidden, false);
+  assert.ok(hb.log.some((l) => l.includes("伏")));
+  assert.ok(d.troops < before);
+  // co-op: place two allies adjacent to target
+  const allies = hb.units.filter((x) => x.side === "att" && x.id !== a.id);
+  allies[0].c = 6; allies[0].r = 3;
+  if (allies[1]) { allies[1].c = 7; allies[1].r = 4; }
+  const n = Math.min(2, allies.length);
+  assert.equal(coopBonus(hb, a, d), 1 + 0.15 * n);
+});
+
+test("enemy moving adjacent reveals ambush", () => {
+  const { s, hb } = fixture();
+  councilStart(s, hb, "assault");
+  const a = hb.units.find((x) => x.side === "att");
+  const d = hb.units.find((x) => x.side === "def");
+  a.hidden = true; a.c = 5; a.r = 4;
+  d.c = 8; d.r = 4; d.moved = false; d.acted = false;
+  hexMove(s, hb, d, 6, 4);
+  assert.equal(a.hidden, false);
+});
