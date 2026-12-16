@@ -2,7 +2,7 @@
 // strength, relations, officer ability, personality, traits and strategic
 // situation — not pure RNG.
 
-import { clamp, round, chance } from "./ws-util.mjs";
+import { clamp, round, chance, nextRandom } from "./ws-util.mjs";
 import { traitMult, log, citiesOf, officersOf, stateTotals } from "./ws-engine.mjs";
 import { affinityOf } from "./ws-court.mjs";
 
@@ -59,6 +59,7 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
   const pFrom = power(state, fromKey), pTo = power(state, toKey);
   const ratio = pFrom / Math.max(1, pTo);
   const city = state.cities[officer.location];
+  const roll = (p) => options.force === "success" ? true : options.force === "fail" ? false : chance(state, p);
   let result = { ok: true, success: false, action };
 
   const finish = (success, text) => {
@@ -67,6 +68,15 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
     log(state, `${from.name}・${officer.name}使${to.name}・${spec.name}：${text}`, "diplomacy");
     return result;
   };
+  // pre-gates so a debate is never wasted on an impossible action
+  if (action === "alliance" && (r.alliance || affinityOf(r) <= 80)) return finish(false, r.alliance ? "已同盟。" : "好感度未足（須>80），先贈禮遊說。");
+  if (action === "nap" && r.value < -20) return finish(false, "關係太差，不成。");
+  if (action === "trade" && r.value < 0) return finish(false, "關係不佳，不通商。");
+  if (action === "surrender" && (citiesOf(state, toKey).length > 2 || ratio < 2.2)) return finish(false, "國力未足壓服，勸降不成。");
+  if (options.debate && DEBATE_ACTIONS.has(action) && fromKey === state.playerState) {
+    const foe = officersOf(state, toKey).sort((a, b) => (b.stats.int + b.stats.cha) - (a.stats.int + a.stats.cha))[0];
+    if (foe) return { ok: true, debate: makeDebate(state, action, fromKey, toKey, officer, foe, options) };
+  }
 
   switch (action) {
     case "gift": {
@@ -79,13 +89,13 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
     }
     case "persuade": {
       const prob = clamp(0.4 + (cha + int) / 250 + r.value / 300, 0.1, 0.9) * dipMult;
-      if (chance(state, prob)) { adjustRelation(state, fromKey, toKey, 15); return finish(true, "遊說成功，關係+15。"); }
+      if (roll(prob)) { adjustRelation(state, fromKey, toKey, 15); return finish(true, "遊說成功，關係+15。"); }
       return finish(false, "遊說不納。");
     }
     case "nap": {
       if (r.value < -20) return finish(false, "關係太差，不成。");
       const prob = clamp(0.5 + r.value / 150 + cha / 300, 0.15, 0.95) * dipMult;
-      if (chance(state, prob)) { r.nap = true; adjustRelation(state, fromKey, toKey, 10); return finish(true, "約互不侵犯。"); }
+      if (roll(prob)) { r.nap = true; adjustRelation(state, fromKey, toKey, 10); return finish(true, "約互不侵犯。"); }
       return finish(false, "拒約。");
     }
     case "trade": {
@@ -101,7 +111,7 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
       if (affinityOf(r) <= 80) return finish(false, "好感度未足（須>80），先贈禮遊說。");
       const coalitionBonus = officer.traits.includes("合縱") ? 1.3 : 1;
       const prob = clamp(0.45 + r.value / 120 + cha / 250 - (ratio < 0.6 ? 0.2 : 0), 0.1, 0.95) * dipMult * coalitionBonus;
-      if (chance(state, prob)) { r.alliance = true; r.nap = true; r.war = false; adjustRelation(state, fromKey, toKey, 20); return finish(true, "締結同盟！"); }
+      if (roll(prob)) { r.alliance = true; r.nap = true; r.war = false; adjustRelation(state, fromKey, toKey, 20); return finish(true, "締結同盟！"); }
       return finish(false, "盟議不成。");
     }
     case "breakAlliance": {
@@ -111,7 +121,7 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
     }
     case "threaten": {
       adjustRelation(state, fromKey, toKey, -15);
-      if (ratio > 1.6 && chance(state, clamp(0.3 + (ratio - 1) / 3, 0.1, 0.85))) {
+      if (ratio > 1.6 && roll(clamp(0.3 + (ratio - 1) / 3, 0.1, 0.85))) {
         const tribute = round(3000 * ratio);
         const toCity = citiesOf(state, toKey)[0];
         if (toCity) toCity.gold = Math.max(0, toCity.gold - tribute);
@@ -128,7 +138,7 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
       for (const s of Object.values(state.states)) {
         if (!s.alive || s.key === fromKey || s.key === against) continue;
         const rel = s.relations[against]?.value ?? 0;
-        if (rel < -20 && chance(state, clamp(0.4 + cha / 250, 0.1, 0.85) * coalitionBonus)) {
+        if (rel < -20 && roll(clamp(0.4 + cha / 250, 0.1, 0.85) * coalitionBonus)) {
           members.push(s.key);
           adjustRelation(state, fromKey, s.key, 15);
           s.relations[against].war = true;
@@ -147,7 +157,7 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
       const toCities = citiesOf(state, toKey).length;
       if (toCities > 2 || ratio < 2.2) return finish(false, "國力未足壓服，勸降不成。");
       const prob = clamp(0.3 + (ratio - 2) / 4 + cha / 300, 0.1, 0.9) * dipMult;
-      if (chance(state, prob)) {
+      if (roll(prob)) {
         to.vassalOf = fromKey;
         to.vassalSince = state.turn;
         r.nap = true; r.war = false;
@@ -174,4 +184,62 @@ export function aiDiplomacy(state, key, api) {
   if (!target) return [];
   const res = proposeDiplomacy(state, "gift", key, target.key, officer.id, { amount: 3000 });
   return res.ok ? [`${state.states[key].name}贈禮${target.name}`] : [];
+}
+
+// ---------------------------------------------------------------------------
+// 舌戰 Debates: player-envoy diplomacy becomes a card minigame.
+// Cycle 義>利>情>威>義; damage to resolve 詞鋒; win = action guaranteed.
+// ---------------------------------------------------------------------------
+export const DEBATE_CARDS = {
+  yi: { name: "義", desc: "大義名分。剋利。" },
+  li: { name: "利", desc: "利害得失。剋情。" },
+  qing: { name: "情", desc: "情義舊好。剋威。" },
+  wei: { name: "威", desc: "威壓形勢。剋義。" },
+};
+export const DEBATE_ACTIONS = new Set(["persuade", "alliance", "nap", "trade", "coalition", "surrender"]);
+export function cardBeats(a, b) {
+  return (a === "yi" && b === "li") || (a === "li" && b === "qing") || (a === "qing" && b === "wei") || (a === "wei" && b === "yi");
+}
+
+function debateMult(o) {
+  let m = 1;
+  if (o.traits.includes("辯士")) m *= 1.2;
+  if (o.traits.includes("名士")) m *= 1.1;
+  return m;
+}
+
+function makeDebate(state, action, fromKey, toKey, officer, foe, options) {
+  const db = {
+    action, fromKey, toKey, officerId: officer.id, foeId: foe.id,
+    round: 1, aResolve: 100, dResolve: 100, log: [], done: false, winner: null, options,
+  };
+  db.log.push(`舌戰：${officer.name}對${foe.name}（${state.states[toKey].name}）。五回合內折其詞鋒。`);
+  return db;
+}
+
+export function debateRound(state, db, pick) {
+  if (db.done) return db;
+  const envoy = state.officers[db.officerId], foe = state.officers[db.foeId];
+  const pers = foe.personality ?? "cautious";
+  const r = nextRandom(state);
+  const aiPick = pers === "diplomatic" ? (r < 0.4 ? "yi" : r < 0.7 ? "qing" : r < 0.9 ? "li" : "wei")
+    : pers === "greedy" ? (r < 0.5 ? "li" : r < 0.7 ? "wei" : r < 0.9 ? "yi" : "qing")
+    : pers === "bold" ? (r < 0.5 ? "wei" : r < 0.7 ? "li" : r < 0.9 ? "yi" : "qing")
+    : (r < 0.3 ? "yi" : r < 0.6 ? "qing" : r < 0.8 ? "li" : "wei");
+  const baseA = (15 + round((envoy.stats.int + envoy.stats.cha) / 8)) * debateMult(envoy);
+  const baseB = (15 + round((foe.stats.int + foe.stats.cha) / 8)) * debateMult(foe);
+  if (cardBeats(pick, aiPick)) { db.dResolve -= round(baseA); db.aResolve -= round(baseB * 0.4); }
+  else if (cardBeats(aiPick, pick)) { db.aResolve -= round(baseB); db.dResolve -= round(baseA * 0.4); }
+  else { db.aResolve -= round(baseA * 0.6); db.dResolve -= round(baseB * 0.6); }
+  db.log.push(`第${db.round}回合：${DEBATE_CARDS[pick].name}對${DEBATE_CARDS[aiPick].name}。使者詞鋒${Math.max(0, db.aResolve)}・敵詞鋒${Math.max(0, db.dResolve)}。`);
+  if (db.aResolve <= 0 || db.dResolve <= 0) {
+    db.done = true;
+    db.winner = db.dResolve <= 0 && db.aResolve > 0 ? "envoy" : "foe";
+    db.log.push(db.winner === "envoy" ? "敵理屈詞窮，舌戰勝！" : "使者詞窮，舌戰敗…");
+  } else if (db.round >= 5) {
+    db.done = true;
+    db.winner = db.aResolve > db.dResolve ? "envoy" : "foe";
+    db.log.push(db.winner === "envoy" ? "五回合論畢，使者佔上風！" : "五回合論畢，敵佔上風…");
+  } else db.round += 1;
+  return db;
 }

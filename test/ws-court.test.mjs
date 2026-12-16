@@ -329,3 +329,60 @@ test("affinity rebuilds after punish via gifts", () => {
   diplomacy(s, "gift", "qin", "chu", envoy.id, { amount: 20000 });
   assert.ok(s.states.qin.relations.chu.value > -100);
 });
+
+// ---- P3: debates (舌戰) ----
+import { DEBATE_CARDS, cardBeats, debateRound, DIPLOMACY_ACTIONS as DA } from "../games/ws-diplomacy.mjs";
+
+test("debate card cycle: 義>利>情>威>義", () => {
+  assert.equal(cardBeats("yi", "li"), true);
+  assert.equal(cardBeats("li", "qing"), true);
+  assert.equal(cardBeats("qing", "wei"), true);
+  assert.equal(cardBeats("wei", "yi"), true);
+  assert.equal(cardBeats("yi", "qing"), false);
+  assert.equal(Object.keys(DEBATE_CARDS).length, 4);
+});
+
+test("player envoy with debate option opens a debate; AI does not", () => {
+  const s = mk("qin");
+  const envoy = officersOf(s, "qin").find((o) => !o.acted);
+  const res = diplomacy(s, "persuade", "qin", "wei", envoy.id, { debate: true });
+  assert.ok(res.ok && res.debate, "debate opened");
+  assert.ok(res.debate.foeId);
+  const s2 = mk("qin");
+  const e2 = officersOf(s2, "qin").find((o) => !o.acted);
+  const res2 = diplomacy(s2, "persuade", "wei", "qin", e2.id, { debate: true });
+  assert.ok(!res2.debate, "AI sender gets formula");
+});
+
+test("debate rounds damage resolve; traits boost; 5 rounds decide", () => {
+  const s = mk("qin");
+  const envoy = officersOf(s, "qin").find((o) => !o.acted);
+  const { debate: db } = diplomacy(s, "persuade", "qin", "wei", envoy.id, { debate: true });
+  const before = db.dResolve;
+  debateRound(s, db, "yi");
+  assert.ok(db.dResolve < before || db.aResolve < before);
+  assert.ok(db.log.length >= 1);
+  let guard = 0;
+  while (!db.done && guard < 8) { debateRound(s, db, "yi"); guard++; }
+  assert.ok(db.done);
+  assert.ok(["envoy", "foe"].includes(db.winner));
+});
+
+test("force success/fail bypasses the roll but keeps gates", () => {
+  const s = mk("qin");
+  s.states.qin.relations.wei.value = 61; // affinity 81 > 80 gate ok
+  const envoy = officersOf(s, "qin").find((o) => !o.acted);
+  const win = diplomacy(s, "alliance", "qin", "wei", envoy.id, { force: "success" });
+  assert.ok(win.ok && win.success);
+  assert.equal(s.states.qin.relations.wei.alliance, true);
+  const s2 = mk("qin");
+  s2.states.qin.relations.wei.value = 61;
+  const e2 = officersOf(s2, "qin").find((o) => !o.acted);
+  const lose = diplomacy(s2, "alliance", "qin", "wei", e2.id, { force: "fail" });
+  assert.ok(lose.ok && !lose.success);
+  const s3 = mk("qin");
+  s3.states.qin.relations.wei.value = 0; // affinity 50, gate fails
+  const e3 = officersOf(s3, "qin").find((o) => !o.acted);
+  const gated = diplomacy(s3, "alliance", "qin", "wei", e3.id, { force: "success" });
+  assert.ok(!gated.success, "gate still applies");
+});

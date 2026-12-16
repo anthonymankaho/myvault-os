@@ -100,6 +100,12 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - Aftermath: winner re-enters `state.armies` and continues its original march; loser routs (officers captured by winner); retreat merges the attacker home and the defender marches on.
 - `battleRound`/`autoTactic`/`syncAggregates`/hex layer parameterized via a `def = city ?? defArmy` accessor; UI shows 野戰 label and 無城壘 pill.
 
+## P3 debates 舌戰 (2026-12-16)
+
+- Player-envoy 說服/同盟/互不侵犯/通商/合縱/勸降 opens a card minigame (`options.debate` → `res.debate`); gates pre-checked so no debate is wasted. AI diplomacy keeps the formula.
+- Cards 義>利>情>威>義; damage to resolve 詞鋒 = 15+(智+魅)/8 ×(辯士1.2/名士1.1); cycle winner full / loser 40% / tie 60%; resolve ≤0 or 5 rounds decides; win → `options.force="success"` guarantees the action, loss → `"fail"`.
+- `proposeDiplomacy` gained a `roll()` helper honoring `options.force` plus pre-gates; UI debate modal mirrors the duel overlay with 罷論 (abort, no cost).
+
 ## Historical sources & provenance
 
 Every event and uncertain datum is tagged:

@@ -10,7 +10,7 @@ import {
   activeOfficersInCity, freeOfficersInCity, stateTotals, troopCap, TROOP_POP_RATIO,
   DIFFICULTIES, TAX_RATES, isPlayer, compTotal, compAttack, compDefense,
 } from "./ws-engine.mjs";
-import { DIPLOMACY_ACTIONS } from "./ws-diplomacy.mjs";
+import { DIPLOMACY_ACTIONS, DEBATE_CARDS, debateRound } from "./ws-diplomacy.mjs";
 import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
 import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS } from "./ws-hexbattle.mjs";
@@ -24,7 +24,7 @@ const saves = new SaveManager(localStorageAdapter());
 const ui = {
   screen: "title", state: null, selectedCity: null, tab: "city",
   scenario: "changping", playerState: "qin", difficulty: "normal",
-  officerSort: { key: "lead", dir: -1 }, modal: null, battle: null,
+  officerSort: { key: "lead", dir: -1 }, modal: null, battle: null, debate: null,
   fullscreen: false, hex: null,
 };
 
@@ -675,6 +675,7 @@ function closeModal() { ui.modal = null; renderModal(); }
 
 function renderModal() {
   document.querySelector(".modal-backdrop")?.remove();
+  if (ui.debate) { renderDebateModal(); return; }
   if (ui.battle) { renderBattleModal(); return; }
   if (!ui.modal) return;
   const { title, body, foot, wide } = ui.modal;
@@ -910,7 +911,8 @@ function openDiplomacy() {
     el.querySelector("#dip-amt")?.addEventListener("input", (e) => { amount = +e.target.value; el.querySelector("#dip-amt-val").textContent = amount; });
     el.querySelector("#dip-against")?.addEventListener("change", (e) => { against = e.target.value; });
     el.querySelector("#dip-go").addEventListener("click", () => {
-      const res = diplomacy(ui.state, action, s.playerState, toKey, officerId, { amount, against });
+      const res = diplomacy(ui.state, action, s.playerState, toKey, officerId, { amount, against, debate: true });
+      if (res.ok && res.debate) { closeModal(); ui.debate = res.debate; renderModal(); return; }
       el.querySelector("#dip-result").innerHTML = res.ok ? `<div class="result-msg ${res.success ? "ok" : "no"}">${res.success ? "成功。" : "不成。"}（詳見事件簿）</div>` : `<div class="result-msg no">${esc(res.reason)}</div>`;
       renderGame();
     });
@@ -1053,6 +1055,7 @@ function openHelp() {
       <b style="color:var(--bronze2)">領軍</b>：任何武將皆可為主帥（無統率門檻）。<b>領兵上限</b>：爵位 王20,000／公16,000／伯14,000／侯12,000；官位 相國10,000→郎中2,000；無爵無官1,000；全軍上限＝各將之和。<br>
       <b style="color:var(--bronze2)">戰棋升級</b>：部隊以<b>武將為單位</b>（多餘武將任副將，副將能力¼计入、特技共享）；開戰前<b>軍議</b>佈陣＋方針（突擊/穩守/計略）；<b>單挑</b>為互動小遊戲（猛攻剋佯攻、佯攻剋固守、固守剋猛攻；HP歸零部隊潰滅）；林／山地可<b>埋伏</b>（首擊×1.3）；相鄰友軍夾擊觸發<b>連攜</b>（每鄰+15%，上限2）。<br>
       <b style="color:var(--bronze2)">經濟</b>：人口／金／糧規模×10（兵力不變），徵兵上限＝人口×20%。<br>
+      <b style="color:var(--bronze2)">舌戰</b>：玩家遣使說服／同盟／互不侵犯／通商／合縱／勸降時開舌戰小遊戲：義剋利、利剋情、情剋威、威剋義；折敵詞鋒至零或五回合佔上風則行動必成，敗則不成；可罷論。AI 外交仍用公式。<br>
       <b style="color:var(--bronze2)">計略</b>：流言／破壞／離間，智力較量。<br>
       <b style="color:var(--bronze2)">存檔</b>：3 手動存檔位＋自動存檔，可匯出／匯入 JSON。<br><br>
       <b style="color:var(--bronze2)">史料分級 Provenance</b>：<br>
@@ -1217,6 +1220,39 @@ function renderHexModal() {
   el.querySelector("#hex-retreat")?.addEventListener("click", () => { hb.retreat = true; checkConclusion(s, hb); after(); });
   el.querySelector("#hex-auto")?.addEventListener("click", () => { const rb = autoResolveBattle(s, b.army); b.concluded = true; b.result = rb.result; b.finalized = true; ui.hex = null; renderBattleModal(); });
   el.querySelector("#hex-done")?.addEventListener("click", () => { ui.hex = null; ui.battle = null; advancePendingBattles(); });
+}
+
+// ---- Debate modal (舌戰) ----
+function renderDebateModal() {
+  document.querySelector(".modal-backdrop")?.remove();
+  const db = ui.debate, s = ui.state;
+  const envoy = s.officers[db.officerId], foe = s.officers[db.foeId];
+  const el = document.createElement("div");
+  el.className = "modal-backdrop";
+  const bar = (v, color) => `<div class="bar" style="height:8px"><i style="width:${clamp(v, 0, 100)}%;background:${color}"></i></div>`;
+  el.innerHTML = `<div class="modal">
+    <div class="modal-head"><h3>舌戰・${esc(envoy?.name ?? "")} 對 ${esc(foe?.name ?? "")} <span class="weather-tag">${stateName(db.toKey)}・第${db.round}回合</span></h3></div>
+    <div class="modal-body">
+      <div class="kv"><span>${esc(envoy?.name ?? "")}（你・詞鋒）</span><span>${Math.max(0, db.aResolve)}</span></div>${bar(db.aResolve, "#2dd4bf")}
+      <div class="kv" style="margin-top:8px"><span>${esc(foe?.name ?? "")}（詞鋒）</span><span>${Math.max(0, db.dResolve)}</span></div>${bar(db.dResolve, "#e05252")}
+      <div class="hint" style="margin:10px 0">義剋利・利剋情・情剋威・威剋義。克者全傷、被克四成、平手六成；辯士/名士加成。詞鋒歸零或五回合後高者勝；勝則外交必成。</div>
+      ${db.done ? `<div class="result-msg ${db.winner === "envoy" ? "ok" : "no"}">${db.winner === "envoy" ? "舌戰獲勝！外交行動必成。" : "舌戰落敗…行動不成。"}</div>
+        <div class="cmd-row"><button class="btn btn-primary" id="deb-done">接受結果 ▶</button></div>`
+      : `<div class="cmd-row">${Object.entries(DEBATE_CARDS).map(([k, v]) => `<button class="btn" data-card="${k}" title="${v.desc}">${v.name}</button>`).join("")}<button class="btn btn-ghost" id="deb-abort">罷論</button></div>`}
+      <div class="battle-log">${db.log.slice(-12).map((l) => `<div>${esc(l)}</div>`).join("")}</div>
+    </div>
+  </div>`;
+  document.body.appendChild(el);
+  el.querySelectorAll("[data-card]").forEach((b) => b.addEventListener("click", () => { debateRound(s, db, b.dataset.card); beep(300, 0.1, "square"); renderDebateModal(); }));
+  el.querySelector("#deb-abort")?.addEventListener("click", () => { ui.debate = null; render(); });
+  el.querySelector("#deb-done")?.addEventListener("click", () => {
+    const win = db.winner === "envoy";
+    const res = diplomacy(s, db.action, db.fromKey, db.toKey, db.officerId, { ...db.options, force: win ? "success" : "fail" });
+    ui.debate = null;
+    saves.autosave(s);
+    render();
+    toast(res.ok ? (win ? "舌戰勝，外交成！" : "舌戰敗，外交不成。") : res.reason);
+  });
 }
 
 // ---- Battle modal ----
