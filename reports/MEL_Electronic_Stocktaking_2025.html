@@ -48,7 +48,7 @@
   <h1>MEL Electronic Stocktaking 2025 盤點</h1>
   <span id="sprogress" data-testid="sprogress">0/0</span>
   <input id="sname" data-testid="sname" placeholder="Your name / 你嘅名" style="width:11rem" autocomplete="name">
-  <div class="note">Counts save in THIS browser on THIS device only. Share via CSV / JSON. / 點算只存喺呢個瀏覽器・呢部裝置;用 CSV / JSON 分享。</div>
+  <div class="note">Counts save in THIS browser on THIS device only. Share via CSV / JSON. / 點算只存喺呢個瀏覽器・呢部裝置;用 CSV / JSON 分享。 <span id="master-source" data-testid="master-source" style="font-weight:700"></span></div>
 </header>
 <main>
   <div class="bar">
@@ -56,6 +56,16 @@
     <button id="scsv" data-testid="scsv" class="primary">Export CSV</button>
     <button id="sjson-export" data-testid="sjson-export">Export counts JSON</button>
     <button id="sprint">Print 打印</button>
+    <button id="ocr-open" data-testid="ocr-open">OCR 匯入</button>
+  </div>
+  <div id="ocr-panel" hidden style="background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0">
+    <label style="font-size:.85rem;color:var(--mut);font-weight:600">Edit code 編輯碼 (one-off, from Anthony)</label>
+    <input id="ocr-code" data-testid="ocr-code" inputmode="numeric" autocomplete="off" style="width:10rem">
+    <input type="file" id="ocr-file" data-testid="ocr-file" accept="application/pdf" style="margin-left:8px">
+    <button id="ocr-rerun" data-testid="ocr-rerun" style="margin-left:8px">Re-run OCR 重新執行</button>
+    <div id="ocr-status" data-testid="ocr-status" style="margin:8px 0;font-weight:600;color:var(--mut)"></div>
+    <div id="ocr-pages"></div>
+    <button id="ocr-apply" data-testid="ocr-apply" class="primary" disabled>Apply to master 套用至主檔</button>
   </div>
   <div class="bar">
     <label style="align-self:center;color:var(--mut);font-size:.85rem">Merge counts JSON 合併:</label>
@@ -217,7 +227,136 @@ $('smaster-import').addEventListener('change', async (e) => {
   } catch (err) { alert('Bad master JSON: ' + err.message); }
   e.target.value = '';
 });
-render();
+// ---- hosted OCR + cloud master (Worker holds the key; page never does) ----
+const WORKER = window.MEL_WORKER || 'https://mel-stocktake.anthonym-354.workers.dev';
+const ocr = { pages: [], handles: [], fileName: '' };
+const ocrCode = () => $('ocr-code').value.trim();
+$('ocr-code').value = sessionStorage.getItem('mel-ocr-code') || '';
+$('ocr-code').addEventListener('input', () => { try { sessionStorage.setItem('mel-ocr-code', ocrCode()); } catch {} });
+$('ocr-open').addEventListener('click', () => { $('ocr-panel').hidden = !$('ocr-panel').hidden; });
+const ocrBlocking = (p) => p.path === 'error' || !!p.pageError || !p.rows.length || !!p.truncated;
+const ocrDecided = (p) => p.rows.length > 0 && (p.dec || []).length === p.rows.length && p.dec.every(d => d !== 'undecided');
+function ocrStatus(msg, bad) { const e = $('ocr-status'); e.textContent = msg; e.style.color = bad ? 'var(--warn)' : 'var(--mut)'; }
+async function ensurePdfJs() {
+  if (window.pdfjsLib) return;
+  const src = window.MEL_PDFJS || 'vendor/pdf.min.js';
+  await new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = src.replace('pdf.min.js', 'pdf.worker.min.js');
+}
+async function ocrRender(pg, scale) {
+  const vp = pg.getViewport({ scale });
+  const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+  await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+  return cv.toDataURL('image/jpeg', 0.85);
+}
+async function ocrFetchPage(label, img) {
+  const r = await fetch(WORKER + '/ocr', { method: 'POST', headers: { 'content-type': 'application/json', 'x-edit-code': ocrCode() }, body: JSON.stringify({ image: img.split(',')[1], pageLabel: label }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return { path: 'error', rows: [], dec: [], pageError: (j.error || ('HTTP ' + r.status)), truncated: false };
+  return { path: 'vision', rows: j.rows || [], dec: (j.rows || []).map(() => 'undecided'), pageError: j.pageError || null, truncated: !!j.truncated };
+}
+async function ocrFile(file) {
+  ocr.lastFile = file;
+  ocr.fileName = file.name; ocr.pages = []; ocr.handles = [];
+  ocrStatus('Reading PDF… 讀取中');
+  try {
+    await ensurePdfJs();
+    const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    for (let n = 1; n <= doc.numPages; n++) {
+      const pg = await doc.getPage(n); ocr.handles[n] = pg;
+      const img = await ocrRender(pg, 150 / 72);
+      let entry;
+      try { entry = await ocrFetchPage('p' + n, img); }
+      catch (e) { entry = { path: 'error', rows: [], dec: [], pageError: 'network: ' + e.message, truncated: false }; }
+      entry.img = img; entry.label = 'p' + n;
+      ocr.pages.push(entry);
+      renderOcr();
+    }
+    const firstBad = ocr.pages.find(ocrBlocking);
+    ocrStatus(firstBad ? ('Page failed 頁面失敗: ' + (firstBad.pageError || '') + ' — retry or reject before apply. / 重試或拒絕先可套用。') : 'Check every row against the page image, then apply. / 每行對影像核對後套用。', !!firstBad);
+  } catch (e) { ocrStatus('PDF/OCR error: ' + e.message, true); }
+  renderOcr();
+}
+function renderOcr() {
+  const box = $('ocr-pages'); box.textContent = '';
+  ocr.pages.forEach((p, pi) => {
+    const sec = document.createElement('div'); sec.style.cssText = 'border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0';
+    const h = document.createElement('div'); h.style.fontWeight = '700';
+    h.textContent = 'Page ' + (pi + 1) + ' (' + p.path + ')' + (p.truncated ? ' TRUNCATED' : '') + (p.rejected ? ' REJECTED' : '') + (p.applied ? ' APPLIED' : '');
+    sec.appendChild(h);
+    if (ocrBlocking(p) && !p.rejected) { const e = document.createElement('div'); e.style.cssText = 'color:var(--warn);font-weight:600;margin:6px 0'; e.textContent = 'Page failed 頁面失敗: ' + (p.pageError || ''); sec.appendChild(e); }
+    const wrap = document.createElement('div'); wrap.style.cssText = 'display:grid;grid-template-columns:minmax(200px,340px) 1fr;gap:10px';
+    if (p.img) { const im = document.createElement('img'); im.dataset.testid = 'ocr-page-img-' + (pi + 1); im.src = p.img; im.style.cssText = 'width:100%;border:1px solid var(--line);border-radius:8px'; wrap.appendChild(im); }
+    const right = document.createElement('div');
+    const aa = document.createElement('button'); aa.dataset.testid = 'ocr-acceptall-' + (pi + 1); aa.textContent = 'Accept all 全部接受';
+    aa.addEventListener('click', () => { p.dec = p.rows.map(() => 'accept'); renderOcr(); });
+    right.appendChild(aa);
+    p.rows.forEach((r, ri) => {
+      const line = document.createElement('div'); line.style.cssText = 'display:flex;gap:6px;align-items:center;margin:4px 0;flex-wrap:wrap';
+      const sel = document.createElement('select'); sel.dataset.testid = 'ocr-dec-' + (pi + 1) + '-' + ri;
+      for (const v of ['undecided', 'accept', 'reject']) { const o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); }
+      sel.value = p.dec[ri] || 'undecided';
+      sel.addEventListener('change', () => { p.dec[ri] = sel.value; updateOcrApply(); });
+      const t = document.createElement('span'); t.textContent = r.ticketNo + ' ' + r.partNo; t.style.fontWeight = '700';
+      const q = document.createElement('input'); q.dataset.testid = 'ocr-qty-' + (pi + 1) + '-' + ri; q.inputMode = 'numeric'; q.value = r.bookQty == null ? '' : r.bookQty; q.style.width = '6rem';
+      q.addEventListener('input', () => { r.bookQty = q.value.trim() === '' ? null : Number(q.value); });
+      line.append(sel, t, q); right.appendChild(line);
+    });
+    const acts = document.createElement('div'); acts.style.cssText = 'display:flex;gap:8px;margin-top:6px';
+    const rt = document.createElement('button'); rt.dataset.testid = 'ocr-retry-' + (pi + 1); rt.textContent = 'Retry 200 DPI 重試';
+    rt.hidden = !(ocrBlocking(p) && !p.rejected);
+    rt.addEventListener('click', async () => {
+      const img = await ocrRender(ocr.handles[pi + 1], 200 / 72);
+      let e2; try { e2 = await ocrFetchPage(p.label, img); } catch (err) { e2 = { path: 'error', rows: [], dec: [], pageError: err.message, truncated: false }; }
+      e2.img = img; e2.label = p.label; ocr.pages[pi] = e2; renderOcr();
+    });
+    const rj = document.createElement('button'); rj.dataset.testid = 'ocr-reject-' + (pi + 1); rj.textContent = 'Reject page 拒絕此頁';
+    rj.hidden = !(ocrBlocking(p) && !p.rejected);
+    rj.addEventListener('click', () => { p.rejected = true; renderOcr(); });
+    acts.append(rt, rj); right.appendChild(acts);
+    wrap.appendChild(right); sec.appendChild(wrap); box.appendChild(sec);
+  });
+  updateOcrApply();
+}
+function updateOcrApply() {
+  $('ocr-apply').disabled = !(ocr.pages.length && ocr.pages.every(p => p.applied || p.rejected || (!ocrBlocking(p) && ocrDecided(p))));
+}
+$('ocr-file').addEventListener('change', (e) => { if (e.target.files[0]) ocrFile(e.target.files[0]); });
+$('ocr-rerun').addEventListener('click', () => { if (ocr.lastFile) ocrFile(ocr.lastFile); else ocrStatus('Choose a PDF first. / 先揀 PDF。', true); });
+$('ocr-apply').addEventListener('click', async () => {
+  const items = master.items.slice();
+  for (const p of ocr.pages) {
+    if (p.rejected || p.applied) continue;
+    p.rows.forEach((r, ri) => {
+      if (p.dec[ri] !== 'accept') return;
+      const idx = items.findIndex(i => i.ticketNo === r.ticketNo);
+      const clean = { ticketNo: r.ticketNo, partNo: r.partNo, rev: r.rev || '', desc: r.desc || '', spec: r.spec || '', bookQty: r.bookQty, priorQty: idx >= 0 ? items[idx].priorQty : null };
+      if (idx >= 0) items[idx] = { ...items[idx], ...clean }; else items.push(clean);
+    });
+    p.applied = true;
+  }
+  const merged = { year: master.year, sourcePdf: 'ocr ' + ocr.fileName, importedAt: new Date().toISOString(), items };
+  const r = await fetch(WORKER + '/master', { method: 'POST', headers: { 'content-type': 'application/json', 'x-edit-code': ocrCode() }, body: JSON.stringify({ master: merged }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { ocrStatus('Apply failed 套用失敗: ' + (j.error || JSON.stringify(j.errors || j)), true); for (const p of ocr.pages) p.applied = false; renderOcr(); return; }
+  master = merged;
+  try { localStorage.setItem(masterKey, JSON.stringify(master)); } catch {}
+  ocrStatus('Applied to cloud master 已套用至雲端主檔 (' + merged.items.length + ' items).');
+  render(); renderOcr();
+});
+async function init() {
+  let source = 'embedded ' + year;
+  try {
+    const r = await fetch(WORKER + '/master', { signal: AbortSignal.timeout(4000) });
+    if (r.ok) {
+      const j = await r.json();
+      if (j && Array.isArray(j.items) && j.items.length && (j.year || 0) >= year) { master = j; source = 'cloud ' + (j.year || year); }
+    }
+  } catch { /* offline: embedded island */ }
+  $('master-source').textContent = 'Master 主檔: ' + source;
+  render();
+}
+init();
 </script>
 </body>
 </html>
