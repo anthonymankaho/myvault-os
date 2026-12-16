@@ -178,7 +178,7 @@ function renderGame() {
         </div>
       </div>
       <div class="main">
-        <div class="map-wrap" id="map-wrap">${renderMap(s)}<div class="map-hint">點選城市以管理 · 原創近似歷史地理圖（春秋／戰國中國）</div></div>
+        <div class="map-wrap" id="map-wrap">${renderMap(s)}<div class="map-hint">點選城市以管理 · 真實地形底圖（海岸・山脈・江河）＋勢力範圍色圈</div></div>
         <div class="side">
           <div class="tabs">
             ${[["city", "城市"], ["officers", "武將"], ["military", "軍事"], ["diplomacy", "外交"], ["intel", "情報"], ["log", "事件"]].map(([k, label]) => `<button class="tab ${ui.tab === k ? "sel" : ""}" data-tab="${k}">${label}</button>`).join("")}
@@ -226,18 +226,34 @@ function renderBaseMap() {
   const sea = "#12303f";
   const river = "#3a6a8a";
   const lake = "#2a5a6a";
-  const range = "#4a5a4a";
+  const range = "#5a6a52";
   const lbl = "#5a8aaa";
-  const mlbl = "#6a7a6a";
-  const coast = "M880,0 L860,40 L846,66 L820,90 L790,110 L760,120 L740,140 L720,150 L700,160 L690,180 L700,190 L720,195 L760,200 L790,210 L800,225 L780,240 L750,250 L720,260 L700,280 L710,300 L720,320 L730,340 L740,360 L760,375 L780,385 L790,400 L770,410 L760,420 L780,433 L800,450 L810,480 L820,520 L830,560 L840,620 L850,700 L920,700 L920,0 Z";
+  const mlbl = "#7a8a6a";
+  // Coastline with real-geography features: Liaodong peninsula, Bohai bay
+  // indent, Shandong peninsula, Yangtze estuary, Hangzhou bay.
+  const coast = "M862,0 L856,34 L848,62 L836,92 L818,112 L800,104 L786,80 L764,58 L726,58 L694,76 L668,102 L650,132 L646,156 L658,180 L692,190 L734,184 L772,192 L800,212 L786,234 L752,246 L716,252 L702,272 L708,300 L718,328 L732,354 L756,374 L780,386 L768,402 L784,418 L792,436 L802,462 L816,504 L830,560 L842,622 L852,700 L920,700 L920,0 Z";
   const peaks = (x, y, n = 3) => {
     let d = "";
     for (let i = 0; i < n; i++) d += `M${x + i * 12},${y} l6,-11 l6,11 `;
-    return `<path d="${d}" fill="none" stroke="${range}" stroke-width="2" stroke-linejoin="round" opacity="0.8"/>`;
+    return `<path d="${d}" fill="none" stroke="${range}" stroke-width="2" stroke-linejoin="round" opacity="0.85"/>`;
   };
+  // Regional terrain tinting (original hand-authored regions, approximate).
+  const terrainTint = `
+    <g stroke="none">
+      <path d="M150,120 L420,100 L470,160 L450,250 L380,270 L300,260 L220,230 Z" fill="#8a7a4a" fill-opacity="0.07"/>
+      <path d="M455,90 L500,95 L505,180 L495,255 L465,260 L450,180 Z" fill="#6a7a5a" fill-opacity="0.12"/>
+      <path d="M240,300 L430,295 L440,330 L380,345 L290,340 L240,325 Z" fill="#6a7a5a" fill-opacity="0.12"/>
+      <path d="M555,55 L680,50 L690,85 L600,95 L560,85 Z" fill="#6a7a5a" fill-opacity="0.10"/>
+      <path d="M610,222 L668,218 L676,248 L622,252 Z" fill="#6a7a5a" fill-opacity="0.12"/>
+      <path d="M310,395 L370,390 L385,440 L330,450 Z" fill="#6a7a5a" fill-opacity="0.10"/>
+      <path d="M430,255 L660,240 L700,290 L640,330 L520,330 L440,300 Z" fill="#9a8a5a" fill-opacity="0.06"/>
+      <path d="M380,430 L620,420 L680,470 L600,540 L450,540 L380,480 Z" fill="#3a6a3a" fill-opacity="0.08"/>
+      <path d="M120,380 L260,370 L280,440 L200,470 L130,450 Z" fill="#3a6a3a" fill-opacity="0.07"/>
+    </g>`;
   return `
-    <path d="${coast}" fill="${sea}" fill-opacity="0.55"/>
-    <path d="${coast}" fill="none" stroke="#4a7a9a" stroke-opacity="0.5" stroke-width="1.5"/>
+    ${terrainTint}
+    <path d="${coast}" fill="${sea}" fill-opacity="0.6"/>
+    <path d="${coast}" fill="none" stroke="#4a7a9a" stroke-opacity="0.55" stroke-width="1.5"/>
     <g fill="none" stroke="${river}" stroke-opacity="0.55" stroke-width="3" stroke-linecap="round">
       <path d="M280,60 C330,66 350,90 356,130 C360,170 356,180 357,196 C360,230 368,252 396,260 C430,268 460,260 492,254 C530,247 552,240 588,234 C628,227 656,214 686,202 C706,193 714,172 720,152"/>
       <path d="M240,290 C272,286 300,290 320,290 C345,288 356,280 360,268" stroke-width="2.5"/>
@@ -258,9 +274,10 @@ function renderBaseMap() {
       <ellipse cx="540" cy="196" rx="14" ry="8"/>
       <ellipse cx="600" cy="262" rx="14" ry="8"/>
     </g>
-    ${peaks(466, 150, 4)}${peaks(470, 190, 3)}
+    ${peaks(466, 120, 3)}${peaks(466, 150, 4)}${peaks(470, 190, 3)}${peaks(472, 222, 3)}
     ${peaks(250, 318, 6)}${peaks(330, 316, 5)}
-    ${peaks(618, 236, 2)}${peaks(362, 282, 2)}${peaks(342, 420, 3)}${peaks(596, 80, 3)}
+    ${peaks(618, 236, 2)}${peaks(362, 282, 2)}${peaks(342, 420, 3)}${peaks(596, 80, 4)}
+    ${peaks(180, 400, 3)}${peaks(500, 470, 3)}
     <g font-family="serif" fill="${lbl}" fill-opacity="0.75" font-size="12">
       <text x="418" y="250">河水</text><text x="560" y="414">江水</text><text x="600" y="332">淮水</text>
       <text x="292" y="282">渭水</text><text x="436" y="205">汾水</text><text x="344" y="352">漢水</text><text x="636" y="240">濟水</text>
@@ -280,14 +297,18 @@ function renderMap(s) {
   for (const [key, cities] of Object.entries(byState)) {
     const color = stateColor(key);
     const pts = cities.map((c) => ({ x: c.x, y: c.y }));
+    // Per-city influence blobs: clearly visible sphere of control around each
+    // holding; overlapping same-state blobs read as one contiguous territory.
+    for (const p of pts) {
+      const r = cities.find((c) => c.x === p.x && c.y === p.y)?.tier === "capital" ? 56 : 46;
+      territories += `<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${color}" fill-opacity="0.22"/>`;
+    }
     if (pts.length >= 3) {
       const hull = convexHull(pts);
       const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length, cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-      const expanded = hull.map((p) => ({ x: cx + (p.x - cx) * 1.18, y: cy + (p.y - cy) * 1.18 }));
+      const expanded = hull.map((p) => ({ x: cx + (p.x - cx) * 1.15, y: cy + (p.y - cy) * 1.15 }));
       const d = expanded.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(0)},${p.y.toFixed(0)}`).join(" ") + " Z";
-      territories += `<path d="${d}" fill="${color}" fill-opacity="0.10" stroke="${color}" stroke-opacity="0.35" stroke-width="1.5" stroke-linejoin="round"/>`;
-    } else {
-      for (const p of pts) territories += `<circle cx="${p.x}" cy="${p.y}" r="46" fill="${color}" fill-opacity="0.10" stroke="${color}" stroke-opacity="0.3" stroke-width="1.5"/>`;
+      territories += `<path d="${d}" fill="none" stroke="${color}" stroke-opacity="0.5" stroke-width="1.5" stroke-dasharray="6,3" stroke-linejoin="round"/>`;
     }
   }
   let edges = "";
