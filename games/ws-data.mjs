@@ -11,7 +11,7 @@
 // The map is an original antique-style base map on approximate real geography
 // (lon 100-125E / lat 22-43N projected to 920x700); state borders are approximate.
 
-export const GAME_VERSION = 2;
+export const GAME_VERSION = 3;
 
 export const STATES = {
   qin: { key: "qin", name: "秦", en: "Qin", color: "#d4a017", desc: "西陲強國，商鞅變法後國力日盛。" },

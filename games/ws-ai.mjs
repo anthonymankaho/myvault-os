@@ -10,7 +10,7 @@ import { clamp, round, chance, pick, randomInt } from "./ws-util.mjs";
 
 const citiesOf = (state, key) => Object.values(state.cities).filter((c) => c.active && c.state === key);
 const officersOf = (state, key) => Object.values(state.officers).filter((o) => o.state === key && o.status === "active");
-const officersIn = (state, cityId) => Object.values(state.officers).filter((o) => o.location === cityId && o.status === "active" && !o.acted && o.wounded <= 0);
+const officersIn = (state, cityId) => Object.values(state.officers).filter((o) => o.location === cityId && o.status === "active" && !o.acted && o.wounded <= 0 && o.id !== state.playerOfficerId);
 const freeIn = (state, cityId) => Object.values(state.officers).filter((o) => o.location === cityId && o.status === "free");
 
 function totals(state, key) {
@@ -266,7 +266,7 @@ function aiDiplomacy(state, key, api) {
   const st = state.states[key];
   const others = Object.values(state.states).filter((s) => s.alive && s.key !== key);
   if (!others.length) return actions;
-  const dipOfficer = officersOf(state, key).filter((o) => !o.acted && o.stats.cha > 60).sort((a, b) => b.stats.cha - a.stats.cha)[0];
+  const dipOfficer = officersOf(state, key).filter((o) => !o.acted && o.stats.cha > 60 && o.id !== state.playerOfficerId).sort((a, b) => b.stats.cha - a.stats.cha)[0];
   if (!dipOfficer) return actions;
   // strongest neighbor threat
   const threats = others.map((s) => ({ s, power: totals(state, s.key).troops, rel: st.relations[s.key]?.value ?? 0 }))

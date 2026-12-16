@@ -113,6 +113,14 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - **Naval battles**: `battle.naval` when a field encounter involves navy on either side (or a siege at a river city); hex grid biases to water tiles; header shows 水戰.
 - **Naval tactics**: navy units on water tiles gain 衝撞 (ram ×1.4, self-loss 1%, counters ×1.1) and 火船 (fireship ×1.8 vs navy / ×1.2 otherwise, weather.fire-gated, fail ×0.25); `hexTacticOptions` gates the buttons; AI uses them at 40%.
 
+## Officer sim C1 — career core + lord tasks (2026-12-16)
+
+- `createGame(..., playerOfficerId)`; title screen officer picker (default ruler). `state.playerOfficerId`, officer `merit`/`trust`, `state.tasks`. GAME_VERSION 3 (v2 saves rejected).
+- Non-ruler career: served state runs on AI (AI never spends your action); ruler issues ≤2 tasks/turn (develop/recruit/attack/defend/diplomacy) with baselines, 6-turn deadlines, merit rewards; completion → merit+trust+6, expiry → trust−8; merit also from your develops and battle outcomes.
+- `promoteByMerit`: merit thresholds [0,100,250,450,700,1000,1400,1900,2500,3200] → highest free office slot ≤ earned grade, granted by the lord (no fee).
+- Attribution: non-ruler player acts only as themselves (one action/turn); ruler play unchanged (multi-officer commands, tax).
+- 仕官 tab: career card (merit/trust/loyalty/office/next grade) + task list with live progress. Career end (death/capture) → defeat outcome. C2–C5 follow (agency, personal war/prisoner, lord relationship/goals, balance).
+
 ## Historical sources & provenance
 
 Every event and uncertain datum is tagged:

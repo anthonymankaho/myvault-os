@@ -311,6 +311,7 @@ export function finalizeBattle(state, battle) {
     const cmd = state.officers[army.commander];
     if (cmd) { city.governor = cmd.id; cmd.position = "governor"; }
     if (battle.militia) log(state, `${city.name}民兵${battle.militia}於城破時潰散。`, "battle");
+    if (army.officers.includes(state.playerOfficerId)) { const po = state.officers[state.playerOfficerId]; po.merit += 80; po.trust = clamp(po.trust + 4, 0, 100); }
     // annihilator trait: extra population loss
     if (cmd?.traits.includes("殲滅")) city.population = round(city.population * 0.9);
     log(state, `${cmd?.name ?? "攻軍"}克${city.name}（${defenderState ? "原屬" + defenderState : ""}），俘守將吏卒。`, "capture");
@@ -322,6 +323,7 @@ export function finalizeBattle(state, battle) {
       battle.militia = 0;
     }
     city.morale = clamp(city.morale + (result === "defender" ? 8 : 2), 0, 100);
+    if (army.officers.includes(state.playerOfficerId)) { const po = state.officers[state.playerOfficerId]; if (result === "defender") { po.merit += 60; po.trust = clamp(po.trust + 3, 0, 100); } else po.trust = clamp(po.trust - 6, 0, 100); }
     const home = state.cities[army.from];
     const fallback = home && home.state === attackerState ? home : citiesOf(state, attackerState).find((c) => c.tier === "capital") ?? citiesOf(state, attackerState)[0];
     if (fallback) {

@@ -14,7 +14,7 @@ import { DIPLOMACY_ACTIONS, DEBATE_CARDS, debateRound } from "./ws-diplomacy.mjs
 import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
 import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS, hexTacticOptions } from "./ws-hexbattle.mjs";
-import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder } from "./ws-court.mjs";
+import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder, taskDesc, taskProgress, MERIT_GRADES } from "./ws-court.mjs";
 import { checkBattleEvents } from "./ws-events.mjs";
 import { SaveManager, localStorageAdapter } from "./ws-save.mjs";
 import { formatNumber, yearLabel, MONTH_LABELS, SEASON_OF_MONTH, SEASON_LABELS, clamp } from "./ws-util.mjs";
@@ -23,12 +23,20 @@ const app = document.getElementById("app");
 const saves = new SaveManager(localStorageAdapter());
 const ui = {
   screen: "title", state: null, selectedCity: null, tab: "city",
-  scenario: "changping", playerState: "qin", difficulty: "normal",
+  scenario: "changping", playerState: "qin", difficulty: "normal", officerPick: null,
   officerSort: { key: "lead", dir: -1 }, modal: null, battle: null, debate: null,
   fullscreen: false, hex: null,
 };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function officerChoices() {
+  const sc = SCENARIO_BY_ID[ui.scenario];
+  const ids = [sc.rulers[ui.playerState]];
+  for (const [oid, city] of sc.placements) {
+    if (sc.ownership[city] === ui.playerState && !ids.includes(oid)) ids.push(oid);
+  }
+  return ids.filter((id) => OFFICER_BY_ID[id]);
+}
 const fmt = formatNumber;
 const stateColor = (key) => STATES[key]?.color ?? "#888";
 const stateName = (key) => STATES[key]?.name ?? "—";
@@ -114,7 +122,12 @@ function renderTitle() {
           <div class="hint" style="margin-top:10px">${esc(STATES[ui.playerState]?.desc ?? "")}</div>
         </div>
         <div class="setup-section">
-          <h3>三・難度 Difficulty</h3>
+          <h3>三・擇武將 Select Officer（仕官視角：你扮一名武將，主公之國由AI運行）</h3>
+          <select id="off-pick">${officerChoices().map((id) => `<option value="${id}" ${id === (ui.officerPick ?? sc.rulers[ui.playerState]) ? "selected" : ""}>${esc(OFFICER_BY_ID[id]?.name ?? id)}${id === sc.rulers[ui.playerState] ? "（君主）" : ""}</option>`).join("")}</select>
+          <div class="hint" style="margin-top:8px">預設君主。選其他武將=仕官循環：主公下任務、功績升官、信任決定賞罰；身死或被俘=仕途終結。</div>
+        </div>
+        <div class="setup-section">
+          <h3>四・難度 Difficulty</h3>
           <div class="diff-row">
             ${Object.entries(DIFFICULTIES).map(([k, d]) => `<button class="btn ${k === ui.difficulty ? "sel" : ""}" data-diff="${k}">${d.name} ${d.en}</button>`).join("")}
           </div>
@@ -133,10 +146,11 @@ function renderTitle() {
     if (!s.states.includes(ui.playerState)) ui.playerState = s.states[0];
     render();
   }));
-  app.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => { ui.playerState = b.dataset.state; render(); }));
+  app.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => { ui.playerState = b.dataset.state; ui.officerPick = null; render(); }));
   app.querySelectorAll("[data-diff]").forEach((b) => b.addEventListener("click", () => { ui.difficulty = b.dataset.diff; render(); }));
+  app.querySelector("#off-pick")?.addEventListener("change", (e) => { ui.officerPick = e.target.value; });
   app.querySelector("#start-game").addEventListener("click", () => {
-    ui.state = createGame(ui.scenario, ui.playerState, ui.difficulty);
+    ui.state = createGame(ui.scenario, ui.playerState, ui.difficulty, undefined, ui.officerPick ?? undefined);
     ui.selectedCity = citiesOf(ui.state, ui.playerState).find((c) => c.tier === "capital")?.id ?? citiesOf(ui.state, ui.playerState)[0]?.id;
     ui.screen = "game"; ui.tab = "city";
     saves.autosave(ui.state);
@@ -182,7 +196,7 @@ function renderGame() {
         <div class="map-wrap" id="map-wrap">${renderMap(s)}<div class="map-hint">點選城市以管理 · 地形底圖：山脈・江河・林地・關隘 · 象牙色曲線＝道路（虛線＝山道）· 整塊填色＝勢力範圍（黑線＝國界）</div></div>
         <div class="side">
           <div class="tabs">
-            ${[["city", "城市"], ["officers", "武將"], ["military", "軍事"], ["diplomacy", "外交"], ["intel", "情報"], ["log", "事件"]].map(([k, label]) => `<button class="tab ${ui.tab === k ? "sel" : ""}" data-tab="${k}">${label}</button>`).join("")}
+            ${[["career", "仕官"], ["city", "城市"], ["officers", "武將"], ["military", "軍事"], ["diplomacy", "外交"], ["intel", "情報"], ["log", "事件"]].map(([k, label]) => `<button class="tab ${ui.tab === k ? "sel" : ""}" data-tab="${k}">${label}</button>`).join("")}
           </div>
           <div class="panel" id="panel">${renderPanel(s)}</div>
         </div>
@@ -477,6 +491,7 @@ function wireMap() {
 // ---- Side panel ----
 function renderPanel(s) {
   switch (ui.tab) {
+    case "career": return renderCareerPanel(s);
     case "city": return renderCityPanel(s);
     case "officers": return renderOfficersPanel(s);
     case "military": return renderMilitaryPanel(s);
@@ -490,6 +505,26 @@ function renderPanel(s) {
 function statBar(label, value, max, color) {
   const pct = clamp(value / max * 100, 0, 100);
   return `<div class="stat" title="${label}：${fmt(value)} / ${fmt(max)}"><small>${label}</small><b>${fmt(value)}</b><div class="bar"><i style="width:${pct}%;background:${color}"></i></div></div>`;
+}
+
+function renderCareerPanel(s) {
+  const po = s.officers[s.playerOfficerId];
+  if (!po) return `<div class="hint">無玩家武將。</div>`;
+  const isLord = s.states[po.state]?.ruler === po.id;
+  const grade = MERIT_GRADES.findIndex(([k]) => k === po.office);
+  const next = MERIT_GRADES[grade + 1];
+  return `<div class="card"><h4 style="color:${stateColor(po.state)}">仕官・${esc(po.name)} ${po.office ? `<span class="pill">${officeName(po.office, po.state)}</span>` : ""} ${isLord ? '<span class="pill" style="color:#fde68a">君主</span>' : ""}</h4>
+    <div class="stat-grid">
+      ${statBar("功績", po.merit, next ? next[1] : 3200, "#e6c65a")}
+      ${statBar("信任", po.trust, 100, "#2dd4bf")}
+      ${statBar("忠誠", po.loyalty, 100, "#a0d080")}
+    </div>
+    <div class="hint" style="margin-top:8px">${isLord ? "你即主公：無須受令，逕行國政。" : `主公：${esc(s.officers[s.states[po.state]?.ruler]?.name ?? "")}。完成任務立功；功績至${next ? next[1] : "—"}可拜${next ? OFFICE_BY_KEY[next[0]].name : "極品"}。信任過低恐遭罷誅（C4）。`}</div>
+  </div>
+  <div class="card"><h4>主公任務 Tasks（${(s.tasks ?? []).length}）</h4>
+    ${(s.tasks ?? []).length ? (s.tasks ?? []).map((t) => `<div class="kv"><span>${esc(taskDesc(s, t))}</span><span>功${t.merit}・限第${t.deadline}回合</span></div><div class="bar" style="height:6px;margin:4px 0 8px"><i style="width:${Math.round(taskProgress(s, t) * 100)}%;background:#2dd4bf"></i></div>`).join("") : `<div class="hint">${isLord ? "君主無任務。" : "本回合無新令。"}</div>`}
+    <div class="hint">任務以你的行動完成（內政/徵兵/出陣/外交）；逾限信任-8。每回合你可行動一次。</div>
+  </div>`;
 }
 
 function renderCityPanel(s) {
@@ -525,7 +560,7 @@ function renderCityPanel(s) {
         <button class="btn btn-sm" data-cmd="personnel">人事</button>
         <button class="btn btn-sm" data-cmd="intel">計略</button>
         <button class="btn btn-sm" data-cmd="transport">運輸</button>
-        <button class="btn btn-sm" data-cmd="tax">稅率</button>
+        ${s.states[s.playerState]?.ruler === s.playerOfficerId ? `<button class="btn btn-sm" data-cmd="tax">稅率</button>` : ""}
       </div>` : `<div class="hint" style="margin-top:8px;color:#f0a0a0">非己方城市。可於軍事頁出陣攻打（須相鄰）。</div>`}
     </div>
     <div class="card">
@@ -690,7 +725,8 @@ function renderModal() {
 }
 
 function officerOptions(cityId, filter = () => true) {
-  return activeOfficersInCity(ui.state, cityId).filter((o) => !o.acted && o.wounded <= 0 && filter(o));
+  const lord = ui.state.states[ui.state.playerState]?.ruler === ui.state.playerOfficerId;
+  return activeOfficersInCity(ui.state, cityId).filter((o) => !o.acted && o.wounded <= 0 && (lord || o.id === ui.state.playerOfficerId) && filter(o));
 }
 
 function openDomestic(cityId, preset) {
@@ -893,7 +929,8 @@ function openIntel(cityId) {
 
 function openDiplomacy() {
   const s = ui.state;
-  const officers = officersOf(s, s.playerState).filter((o) => !o.acted && o.wounded <= 0);
+  const lord = s.states[s.playerState]?.ruler === s.playerOfficerId;
+  const officers = officersOf(s, s.playerState).filter((o) => !o.acted && o.wounded <= 0 && (lord || o.id === s.playerOfficerId));
   if (!officers.length) { toast("無可行動之武將為使。"); return; }
   const others = Object.values(s.states).filter((x) => x.alive && x.key !== s.playerState);
   let action = "gift", toKey = others[0]?.key, officerId = officers.sort((a, b) => b.stats.cha - a.stats.cha)[0].id, amount = 3000, against = others[0]?.key;
@@ -944,13 +981,13 @@ function openOfficer(officerId) {
     </div>
     <div style="margin-top:10px">${o.traits.map((t) => `<span class="trait-tag" title="${esc(TRAITS[t]?.desc ?? "")}">${t}</span>`).join("") || '<span class="hint">無特技</span>'}</div>
     <div class="hint" style="margin-top:10px;line-height:1.8">${esc(o.bio)}</div>
-    ${mine && o.status === "active" ? `<div class="cmd-row" style="margin-top:12px">
+    ${mine && o.status === "active" && (ui.state.states[ui.state.playerState]?.ruler === ui.state.playerOfficerId || o.id === ui.state.playerOfficerId) ? `<div class="cmd-row" style="margin-top:12px">
       <button class="btn btn-sm" id="off-reward">褒賞（3000金・忠+10）</button>
       <button class="btn btn-sm" id="off-transfer">移動</button>
       <button class="btn btn-sm" id="off-general">任將軍</button>
       <button class="btn btn-sm" id="off-advisor">任謀士</button>
     </div>` : ""}
-    ${mine && o.status === "active" && ui.state.states[o.state]?.ruler !== o.id ? `
+    ${mine && o.status === "active" && ui.state.states[o.state]?.ruler === ui.state.playerOfficerId && ui.state.states[o.state]?.ruler !== o.id ? `
     <div class="field" style="margin-top:10px"><label>朝廷官階（任官付金，全能力加成；君主不任官）</label>
       <div class="cmd-row">
         <select id="off-office">${OFFICES.map((f) => `<option value="${f.key}">${officeName(f.key, o.state)} +${f.bonus}（${f.fee}金・${f.slots == null ? "不限" : f.slots + "席"}）</option>`).join("")}</select>
@@ -1041,6 +1078,7 @@ function openHelp() {
   const body = `
     <div class="hint" style="line-height:2">
       <b style="color:var(--bronze2)">遊戲目標</b>：統一天下（佔領所有城市）。失去所有城市則敗亡。<br>
+      <b style="color:var(--bronze2)">仕官視角 C1</b>：開局可擇任一武將（預設君主）。非君主=仕官循環：主公之國由AI運行、每回合下任務（限期6回合），完成立功+信任、逾限-信任；功績自動拜官；你每回合行動一次（內政/徵兵/出陣/外交皆以你名義）；身死或被俘=仕途終結。君主視角則照舊統國。<br>
       <b style="color:var(--bronze2)">回合</b>：每回合＝一月。你行動後按「結束回合」，AI 諸侯行動、事件觸發、收支結算，然後行軍抵達／戰鬥。<br>
       <b style="color:var(--bronze2)">內政</b>：每將每回合行動一次。開墾／商業／城防／治安／訓練／徵兵／賑濟，真正影響 Game State。<b>徵兵上限＝人口×20%</b>（只限新增徵兵；駐兵可高於此，如歷史常備軍、增援、俘虜併入）。<br>
       <b style="color:var(--bronze2)">兵種</b>：步兵／騎兵／弩兵／車兵／水軍／銳士，各有攻擊力、防備力、成本與地形加成。徵兵時選兵種；戰鬥傷害按全軍兵種組成加權計算（騎兵平原強、弩兵守關強、車兵春秋平原強、水軍水鄉強）。<b>特殊兵種（只限該國徵募）</b>：周「近」評9（近衛）、秦「胡」評6（胡騎）／「射」評7（射士）、趙「胡」評6、韓魏齊「戈」評5（戈戟）、楚「卒」評6（楚卒）。<br>

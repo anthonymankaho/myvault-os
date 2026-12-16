@@ -292,3 +292,105 @@ export function resolveAllegiance(state, choice) {
   state.pendingAllegiance = null;
   return res;
 }
+
+// ---------------------------------------------------------------------------
+// C1 officer career: lord-issued tasks, merit/trust, promotion by merit.
+// ---------------------------------------------------------------------------
+const TASK_MERIT = { develop: 40, recruit: 50, attack: 120, defend: 60, diplomacy: 70 };
+export const MERIT_GRADES = [
+  ["langzhong", 0], ["xiadafu", 100], ["zhongdafu", 250], ["shangdafu", 450],
+  ["wudafu", 700], ["qing", 1000], ["yaqing", 1400], ["shangqing", 1900],
+  ["generalissimo", 2500], ["chancellor", 3200],
+];
+
+export function issueTasks(state) {
+  const key = state.playerState;
+  const po = state.officers[state.playerOfficerId];
+  if (!po || state.states[key]?.ruler === state.playerOfficerId) return; // you are the lord
+  state.tasks ??= [];
+  const active = state.tasks.filter((t) => t.status === "active");
+  const cities = citiesOf(state, key);
+  if (!cities.length) return;
+  const cands = [];
+  const weak = [...cities].sort((a, b) => Math.min(a.agriculture, a.commerce, a.order) - Math.min(b.agriculture, b.commerce, b.order))[0];
+  if (weak) {
+    const stat = ["agriculture", "commerce", "order"].sort((a, b) => weak[a] - weak[b])[0];
+    if (weak[stat] < 75) cands.push({ type: "develop", city: weak.id, stat, baseline: weak[stat] });
+  }
+  const short = cities.find((c) => c.troops < 15000);
+  if (short) cands.push({ type: "recruit", city: short.id, amount: 5000, baseline: short.troops });
+  for (const c of cities) {
+    const foe = c.adjacent.map((id) => state.cities[id]).find((n) => n?.active && n.state && n.state !== key && n.troops < c.troops * 0.6);
+    if (foe) { cands.push({ type: "attack", target: foe.id, baseline: 0 }); break; }
+  }
+  const dip = Object.values(state.states).find((x) => x.alive && x.key !== key && (state.states[key].relations[x.key]?.value ?? 0) < 0);
+  if (dip) cands.push({ type: "diplomacy", to: dip.key, baseline: state.states[key].relations[dip.key].value });
+  const cap = cities.find((c) => c.tier === "capital") ?? cities[0];
+  cands.push({ type: "defend", city: cap.id, baseline: cap.troops });
+  let i = 0;
+  while (active.length < 2 && i < cands.length) {
+    const c = cands[i++];
+    const dup = active.some((t) => t.type === c.type && (t.city === c.city || t.target === c.target || t.to === c.to));
+    if (dup) continue;
+    const t = { id: `task_${state.turn}_${i}`, ...c, deadline: state.turn + 6, merit: TASK_MERIT[c.type], status: "active" };
+    state.tasks.push(t);
+    active.push(t);
+    log(state, `主公令：${taskDesc(state, t)}（限期第${t.deadline}回合，功${t.merit}）。`, "personnel");
+  }
+}
+
+export function taskDesc(state, t) {
+  const cn = (id) => state.cities[id]?.name ?? id;
+  if (t.type === "develop") return `治${cn(t.city)}之${{ agriculture: "農", commerce: "商", order: "治安" }[t.stat]}+8`;
+  if (t.type === "recruit") return `募兵於${cn(t.city)}+${t.amount}`;
+  if (t.type === "attack") return `克${cn(t.target)}`;
+  if (t.type === "defend") return `守${cn(t.city)}不失`;
+  return `修好於${state.states[t.to]?.name ?? t.to}（好感+15）`;
+}
+
+export function taskProgress(state, t) {
+  if (t.type === "develop") return clamp((state.cities[t.city]?.[t.stat] ?? 0) - t.baseline, 0, 8) / 8;
+  if (t.type === "recruit") return clamp((state.cities[t.city]?.troops ?? 0) - t.baseline, 0, t.amount) / t.amount;
+  if (t.type === "attack") return state.cities[t.target]?.state === state.playerState ? 1 : 0;
+  if (t.type === "defend") return state.cities[t.city]?.state === state.playerState ? 1 : 0;
+  return clamp((state.states[state.playerState]?.relations[t.to]?.value ?? 0) - t.baseline, 0, 15) / 15;
+}
+
+export function resolveTasks(state) {
+  const po = state.officers[state.playerOfficerId];
+  if (!po) return;
+  for (const t of state.tasks ?? []) {
+    if (t.status !== "active") continue;
+    if (taskProgress(state, t) >= 1) {
+      t.status = "done";
+      po.merit += t.merit;
+      po.trust = clamp(po.trust + 6, 0, 100);
+      log(state, `任務成：${taskDesc(state, t)}。功+${t.merit}、信任+6。`, "personnel");
+    } else if (state.turn > t.deadline) {
+      t.status = "failed";
+      po.trust = clamp(po.trust - 8, 0, 100);
+      log(state, `任務逾限：${taskDesc(state, t)}。信任-8。`, "personnel");
+    }
+  }
+  state.tasks = (state.tasks ?? []).filter((t) => t.status === "active");
+  promoteByMerit(state);
+}
+
+export function promoteByMerit(state) {
+  const po = state.officers[state.playerOfficerId];
+  if (!po || po.status !== "active" || !po.state) return;
+  if (state.states[po.state]?.ruler === po.id) return;
+  let earned = -1;
+  MERIT_GRADES.forEach(([key, th], i) => { if (po.merit >= th) earned = i; });
+  const cur = MERIT_GRADES.findIndex(([key]) => key === po.office);
+  if (earned <= cur) return;
+  for (let i = earned; i > cur; i--) {
+    const key = MERIT_GRADES[i][0];
+    const spec = OFFICE_BY_KEY[key];
+    if (spec.slots != null && officersOf(state, po.state).filter((o) => o.office === key).length >= spec.slots) continue;
+    po.office = key;
+    refreshStats(state, po);
+    log(state, `主公拜${po.name}為${officeName(key, po.state)}（功績${po.merit}）。`, "personnel");
+    return;
+  }
+}

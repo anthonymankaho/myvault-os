@@ -9,7 +9,7 @@ import { createBattle, autoResolveBattle, finalizeBattle } from "./ws-battle.mjs
 import { runAiTurn } from "./ws-ai.mjs";
 import { checkScriptedEvents, checkBattleEvents, rollRandomEvents, applyEventEffects } from "./ws-events.mjs";
 import { proposeDiplomacy, aiDiplomacy } from "./ws-diplomacy.mjs";
-import { INITIAL_RANKS, refreshStats, seedCourt, appointOffice, armyCap, proclaimEmperor, zhouCommand } from "./ws-court.mjs";
+import { INITIAL_RANKS, refreshStats, seedCourt, appointOffice, armyCap, proclaimEmperor, zhouCommand, issueTasks, resolveTasks } from "./ws-court.mjs";
 
 export const DIFFICULTIES = {
   easy: { name: "輕鬆", en: "Easy", aiResource: 0.85, aiAggression: 0.8, playerBonus: 1.15 },
@@ -29,7 +29,7 @@ export function log(state, text, kind = "info") {
 // ---------------------------------------------------------------------------
 // State creation
 // ---------------------------------------------------------------------------
-export function createGame(scenarioId, playerState, difficulty = "normal", seed = Date.now() % 2147483647) {
+export function createGame(scenarioId, playerState, difficulty = "normal", seed = Date.now() % 2147483647, playerOfficerId = null) {
   const scenario = SCENARIO_BY_ID[scenarioId];
   if (!scenario) throw new Error(`Unknown scenario: ${scenarioId}`);
   if (!scenario.states.includes(playerState)) throw new Error(`State ${playerState} not in scenario`);
@@ -40,9 +40,11 @@ export function createGame(scenarioId, playerState, difficulty = "normal", seed 
     turn: 1, year: scenario.year, month: scenario.month,
     firedEvents: [], log: [], pendingBattles: [], activeBattle: null,
     states: {}, cities: {}, officers: {}, armies: [],
-    zhouCooldowns: {},
+    zhouCooldowns: {}, tasks: [],
+    playerOfficerId: null,
     outcome: null,
   };
+  state.playerOfficerId = (playerOfficerId && OFFICER_BY_ID[playerOfficerId] && scenario.states.includes(playerState)) ? playerOfficerId : (scenario.rulers[playerState] ?? null);
 
   for (const key of scenario.states) {
     const meta = STATES[key];
@@ -97,6 +99,7 @@ export function createGame(scenarioId, playerState, difficulty = "normal", seed 
       id: base.id, name: base.name, home: base.home,
       state: status === "free" ? null : owner,
       stats: { ...base.stats }, baseStats: { ...base.stats }, office: null,
+      merit: 0, trust: 60,
       loyalty: status === "free" ? 50 : loyalty,
       ambition: base.ambition, personality: base.personality, traits: [...base.traits],
       birth: base.birth, death: base.death, age,
@@ -115,6 +118,7 @@ export function createGame(scenarioId, playerState, difficulty = "normal", seed 
     const ruler = state.officers[rulerId];
     if (ruler) {
       ruler.loyalty = 100;
+      ruler.trust = 100;
       ruler.position = "governor";
       const capital = Object.values(state.cities).find((c) => c.state === key && c.tier === "capital");
       if (capital) { capital.governor = rulerId; ruler.location = capital.id; }
@@ -312,6 +316,7 @@ export function develop(state, cityId, type, officerId, troopType = "infantry") 
     if (type === "train") gain = round((3 + lead / 24 + war / 40) * traitMult(officer, "train") * devMult);
     const statKey = { agriculture: "agriculture", commerce: "commerce", defense: "defense", order: "order", train: "training" }[type];
     city[statKey] = clamp(city[statKey] + gain, 0, 100);
+    if (officerId === state.playerOfficerId) officer.merit += Math.max(1, round(gain / 2));
   }
   officer.acted = true;
   const label = type === "recruit" ? `徵兵+${gain}` : type === "relief" ? `治安+${gain}` : `${spec.name}+${gain}`;
@@ -367,7 +372,7 @@ export function spawnWanderer(state, cityId) {
   const wStats = { lead: stat(), war: stat(), int: stat(), pol: stat(), cha: stat() };
   state.officers[id] = {
     id, name, home: null, state: null,
-    stats: { ...wStats }, baseStats: { ...wStats }, office: null,
+    stats: { ...wStats }, baseStats: { ...wStats }, office: null, merit: 0, trust: 60,
     loyalty: 50, ambition: randomInt(state, 20, 70), personality: pick(state, ["bold", "cautious", "loyal", "diplomatic"]),
     traits: chance(state, 0.2) ? [pick(state, ["名士", "猛將", "神算", "商才"])] : [],
     birth: null, death: null, age: randomInt(state, 22, 55),
@@ -868,10 +873,12 @@ export function endTurn(state) {
   const report = { aiActions: [], events: [], battles: [] };
 
   for (const key of Object.keys(state.states)) {
-    if (key === state.playerState || !state.states[key].alive) continue;
+    if (!state.states[key].alive) continue;
     const actions = runAiTurn(state, key, buildApi(state));
     report.aiActions.push(...actions);
   }
+  issueTasks(state);
+  resolveTasks(state);
 
   const scripted = checkScriptedEvents(state);
   report.events.push(...scripted);
@@ -914,6 +921,11 @@ export function startPlayerPhase(state) {
     if (!st.alive) continue;
     const ruler = st.ruler ? state.officers[st.ruler] : null;
     if (!ruler || ruler.status === "dead" || ruler.state !== st.key) succeedRuler(state, st.key);
+  }
+  const po = state.officers[state.playerOfficerId];
+  if (po && (po.status === "dead" || po.status === "captured") && !state.outcome) {
+    state.outcome = { result: "defeat", text: "仕途終結：身死或被俘， career ended。" };
+    log(state, "玩家武將身死或被俘，仕途終結。", "outcome");
   }
   checkVictory(state);
   return state;

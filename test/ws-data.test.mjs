@@ -107,9 +107,9 @@ test("events have valid provenance and effect vocabulary", () => {
   }
 });
 
-test("GAME_VERSION is 2 (court upgrade)", async () => {
+test("GAME_VERSION is 3 (officer sim C1)", async () => {
   const { GAME_VERSION } = await import("../games/ws-data.mjs");
-  assert.equal(GAME_VERSION, 2);
+  assert.equal(GAME_VERSION, 3);
 });
 
 test("all officer stats get +10 capped at 100", () => {
