@@ -81,6 +81,12 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - AI kings with ≥5 cities may proclaim at 3%/turn (`proclaimEmperor` via api).
 - UI: 稱帝 card (rank 王, non-emperor, non-Zhou), allegiance card, 帝令/天子令 card, 帝 pill in relations list.
 
+## P1 fixes (2026-12-16)
+
+- **Vice-generals playable**: military modal now has a vice checkbox list (each shows its cap); army cap = commander + vices; AI attacks/reinforcements auto-attach up to 2 vices.
+- **Defender field cap + militia**: at battle creation the garrison splits into field army (sum of defender officers' caps, min 5,000) and militia; militia returns to the garrison on successful defense/retreat and disperses on capture. Keeps sieges winnable in both hex and auto-resolve layers.
+- **Duel result names** survive KO (names/sides stored on the duel object, not looked up from routed units).
+
 ## Historical sources & provenance
 
 Every event and uncertain datum is tagged:

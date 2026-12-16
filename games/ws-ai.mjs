@@ -126,8 +126,9 @@ function attackCandidates(state, key, ctx) {
       if (available > city.troops * 0.8) score -= 12;
       score += randomInt(state, -6, 6);
       const cmd = commanders[0];
+      const vices = officersIn(state, city.id).filter((o) => o.id !== cmd.id).sort((a, b) => b.stats.lead - a.stats.lead).slice(0, 2).map((o) => o.id);
       const troops = round(clamp(available * 0.85, 4000, available));
-      out.push({ type: "attack", from: city.id, target: id, troops, commander: cmd.id, score, city: city.id });
+      out.push({ type: "attack", from: city.id, target: id, troops, commander: cmd.id, vices, score, city: city.id });
     }
   }
   return out.sort((a, b) => b.score - a.score);
@@ -172,7 +173,7 @@ export function runAiTurn(state, key, api) {
     if (attackCount >= 2) break;
     const cmd = state.officers[cand.commander];
     if (!cmd || cmd.acted) continue;
-    const res = api.attack(cand.from, cand.target, cand.troops, cand.commander, [], null);
+    const res = api.attack(cand.from, cand.target, cand.troops, cand.commander, cand.vices ?? [], null);
     if (res.ok) { attackCount += 1; actions.push(`${st.name}：${cmd.name}攻${state.cities[cand.target].name}`); }
   }
 
@@ -186,7 +187,8 @@ export function runAiTurn(state, key, api) {
       if (source) {
         const cmd = officersIn(state, source.id).sort((a, b) => b.stats.lead - a.stats.lead)[0];
         if (cmd) {
-          const res = api.moveArmy(source.id, city.id, round(source.troops * 0.5), cmd.id, [], null);
+          const vices = officersIn(state, source.id).filter((o) => o.id !== cmd.id).sort((a, b) => b.stats.lead - a.stats.lead).slice(0, 2).map((o) => o.id);
+          const res = api.moveArmy(source.id, city.id, round(source.troops * 0.5), cmd.id, vices, null);
           if (res.ok) actions.push(`${st.name}：${cmd.name}增援${city.name}`);
         }
       }

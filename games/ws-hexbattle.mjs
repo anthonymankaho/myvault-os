@@ -343,7 +343,7 @@ export function startDuel(state, hb, u, target) {
   if (!ao || !doff) return { ok: false, reason: "須雙方主將在场。" };
   if (unitStats(state, u).war <= 70 || unitStats(state, target).war <= 70) return { ok: false, reason: "武力須>70方可單挑。" };
   if (hexDist(u.c, u.r, target.c, target.r) > 1) return { ok: false, reason: "須相鄰部隊。" };
-  hb.duel = { aId: u.id, dId: target.id, round: 1, aHP: 100, dHP: 100, log: [], done: false, winner: null, ko: false };
+  hb.duel = { aId: u.id, dId: target.id, aName: ao.name, dName: doff.name, aSide: u.side, dSide: target.side, round: 1, aHP: 100, dHP: 100, log: [], done: false, winner: null, ko: false };
   hb.log.push(`單挑！${ao.name}對${doff.name}，三回合決勝。`);
   return { ok: true };
 }

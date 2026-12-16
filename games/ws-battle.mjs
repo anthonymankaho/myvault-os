@@ -6,6 +6,7 @@
 import { TERRAIN_EFFECTS } from "./ws-data.mjs";
 import { clamp, round, chance, jitter, pick, randomInt } from "./ws-util.mjs";
 import { traitMult, log, citiesOf, compAttack, compDefense, compTerrain, compTotal, setTroops, mergeComp, buildComp } from "./ws-engine.mjs";
+import { armyCap } from "./ws-court.mjs";
 
 export const ATTACK_TACTICS = {
   assault: { name: "強攻", en: "Assault", desc: "正規攻城，傷敵亦自損。" },
@@ -39,6 +40,21 @@ export function createBattle(state, army) {
   const city = state.cities[army.target];
   if (!army.comp) army.comp = buildComp(army.troops || 0, army.state, "late");
   if (!city.comp) city.comp = buildComp(city.troops || 0, city.state, "late");
+  // Defender field army = sum of its officers' command caps; the excess
+  // garrison is militia (returns on successful defense, disperses on capture).
+  // Keeps sieges winnable once recruit pools outgrow field armies.
+  const defOfficers = (city.officers || []).filter((id) => state.officers[id]?.status === "active");
+  const fieldCap = Math.max(armyCap(state, defOfficers), 5000);
+  let militia = 0;
+  if (city.troops > fieldCap) {
+    militia = city.troops - fieldCap;
+    const f = fieldCap / city.troops;
+    for (const k of Object.keys(city.comp)) city.comp[k] = round(city.comp[k] * f);
+    const drift = fieldCap - compTotal(city.comp);
+    const big = Object.keys(city.comp).sort((a, b) => city.comp[b] - city.comp[a])[0];
+    if (big) city.comp[big] += drift;
+    city.troops = compTotal(city.comp);
+  }
   const defenderCommander = city.governor ? state.officers[city.governor] : bestCommander(state, city.officers);
   const weather = pick(state, WEATHERS);
   const battle = {
@@ -46,6 +62,7 @@ export function createBattle(state, army) {
     army, cityId: city.id,
     attackerState: army.state, defenderState: city.state,
     round: 0, maxRounds: 12, concluded: false, result: null,
+    militia,
     weather, log: [],
     attackerTactic: null, defenderTactic: null,
     wallBreached: false, starving: 0,
@@ -261,11 +278,17 @@ export function finalizeBattle(state, battle) {
     }
     const cmd = state.officers[army.commander];
     if (cmd) { city.governor = cmd.id; cmd.position = "governor"; }
+    if (battle.militia) log(state, `${city.name}民兵${battle.militia}於城破時潰散。`, "battle");
     // annihilator trait: extra population loss
     if (cmd?.traits.includes("殲滅")) city.population = round(city.population * 0.9);
     log(state, `${cmd?.name ?? "攻軍"}克${city.name}（${defenderState ? "原屬" + defenderState : ""}），俘守將吏卒。`, "capture");
   } else {
-    // retreat or defender win — army withdraws
+    // retreat or defender win — army withdraws; militia returns to garrison
+    if (battle.militia) {
+      city.troops += battle.militia;
+      city.comp.infantry = (city.comp.infantry ?? 0) + battle.militia;
+      battle.militia = 0;
+    }
     city.morale = clamp(city.morale + (result === "defender" ? 8 : 2), 0, 100);
     const home = state.cities[army.from];
     const fallback = home && home.state === attackerState ? home : citiesOf(state, attackerState).find((c) => c.tier === "capital") ?? citiesOf(state, attackerState)[0];

@@ -237,3 +237,49 @@ test("enemy moving adjacent reveals ambush", () => {
   hexMove(s, hb, d, 6, 4);
   assert.equal(a.hidden, false);
 });
+
+// ---- P1 fixes: militia/defender field cap, duel names, AI vices ----
+import { finalizeBattle } from "../games/ws-battle.mjs";
+import { armyCap } from "../games/ws-court.mjs";
+
+test("createBattle splits garrison into field army (officer caps) + militia", () => {
+  const s = createGame("changping", "qin", "normal", 4242);
+  const city = s.cities.yiyang; // han city, few officers
+  city.troops = 200000; city.comp = { infantry: 200000 };
+  const cap = Math.max(armyCap(s, city.officers), 5000);
+  const army = { id: "aX", state: "qin", commander: "baiqi", officers: ["baiqi"], troops: 20000, comp: { infantry: 20000 }, morale: 80, training: 60, food: 9000, from: "shangyu", target: "yiyang", kind: "attack", turnsLeft: 0, status: "marching" };
+  const b = createBattle(s, army);
+  assert.equal(b.militia, 200000 - cap);
+  assert.equal(city.troops, cap);
+  assert.equal(Object.values(city.comp).reduce((a, n) => a + n, 0), cap);
+});
+
+test("finalize: militia returns on successful defense, lost on capture", () => {
+  const mkB = () => {
+    const s = createGame("changping", "qin", "normal", 4242);
+    const city = s.cities.yiyang;
+    city.troops = 200000; city.comp = { infantry: 200000 };
+    const army = { id: "aX", state: "qin", commander: "baiqi", officers: ["baiqi"], troops: 20000, comp: { infantry: 20000 }, morale: 80, training: 60, food: 9000, from: "shangyu", target: "yiyang", kind: "attack", turnsLeft: 0, status: "marching" };
+    return { s, city, b: createBattle(s, army) };
+  };
+  const d = mkB();
+  d.b.concluded = true; d.b.result = "defender";
+  finalizeBattle(d.s, d.b);
+  assert.ok(d.city.troops >= d.b.militia);
+  const a = mkB();
+  a.b.concluded = true; a.b.result = "attacker";
+  finalizeBattle(a.s, a.b);
+  assert.equal(a.city.state, "qin");
+  assert.ok(a.city.troops <= 20000); // militia dispersed, not inherited
+});
+
+test("duel keeps commander names after KO removes the routed unit", () => {
+  const { s, hb, a, d } = duelFixture();
+  startDuel(s, hb, a, d);
+  assert.ok(hb.duel.aName && hb.duel.dName);
+  hb.duel.dHP = 1;
+  computeDuelRound(s, hb, "fierce", "feint");
+  assert.ok(hb.duel.done);
+  assert.equal(hb.units.find((u) => u.id === d.id), undefined); // routed & filtered
+  assert.ok(hb.duel.dName); // name survives for the result panel
+});

@@ -734,8 +734,10 @@ function openMilitary(cityId, mode = "attack") {
   let kind = mode === "attack" && enemyTargets.length ? "attack" : "move";
   let commander = officers.sort((a, b) => b.stats.lead - a.stats.lead)[0].id;
   let target = (kind === "attack" ? enemyTargets : ownTargets)[0]?.id ?? "";
-  let troops = Math.min(c.troops - 500, 20000);
+  let vices = [];
+  let troops = Math.min(c.troops - 500, 20000, commandCap(s, commander));
   let food = Math.round(troops * 0.12);
+  const capNow = () => armyCap(s, [commander, ...vices]);
   const body = () => `
     <div class="field"><label>行動</label><div class="diff-row">
       <button class="btn btn-sm ${kind === "attack" ? "sel" : ""}" data-kind="attack" ${enemyTargets.length ? "" : "disabled"}>出陣攻擊</button>
@@ -743,21 +745,30 @@ function openMilitary(cityId, mode = "attack") {
     </div></div>
     <div class="field"><label>主帥 Commander</label><select id="mil-cmd">${officers.map((o) => `<option value="${o.id}" ${o.id === commander ? "selected" : ""}>${esc(o.name)}（統${o.stats.lead} 武${o.stats.war} 智${o.stats.int}）</option>`).join("")}</select></div>
     <div class="field"><label>目標 Target</label><select id="mil-target">${(kind === "attack" ? enemyTargets : ownTargets).map((n) => `<option value="${n.id}" ${n.id === target ? "selected" : ""}>${esc(n.name)}（${stateName(n.state)}・${fmt(n.troops)}兵・防${n.defense}）</option>`).join("") || '<option value="">無相鄰目標</option>'}</select></div>
-    <div class="field"><label>兵力 Troops（城內${fmt(c.troops)}，須留500守城；領兵上限${fmt(commandCap(s, commander))}）：<b id="mil-troops-val">${fmt(troops)}</b></label><input type="range" id="mil-troops" min="1000" max="${Math.max(1000, Math.min(c.troops - 500, commandCap(s, commander)))}" step="500" value="${Math.min(troops, commandCap(s, commander))}"></div>
+    <div class="field"><label>副將 Vice-generals（加領兵上限、戰棋副將加成；最多2員上場）</label>
+      <div class="cmd-row" style="margin:0">${officers.filter((o) => o.id !== commander).map((o) => `<label class="pill" style="cursor:pointer;color:${vices.includes(o.id) ? "#e6c65a" : "var(--muted)"};border-color:${vices.includes(o.id) ? "#e6c65a" : "var(--line2)"}"><input type="checkbox" data-vice="${o.id}" ${vices.includes(o.id) ? "checked" : ""} style="margin-right:4px">${esc(o.name)}（+${fmt(commandCap(s, o.id))}）</label>`).join("") || '<span class="hint">城中無其他武將。</span>'}</div>
+    </div>
+    <div class="field"><label>兵力 Troops（城內${fmt(c.troops)}，須留500守城；領兵上限${fmt(capNow())}）：<b id="mil-troops-val">${fmt(troops)}</b></label><input type="range" id="mil-troops" min="1000" max="${Math.max(1000, Math.min(c.troops - 500, capNow()))}" step="500" value="${Math.min(troops, capNow())}"></div>
     <div class="hint">領兵上限：爵位 王20,000／公16,000／伯14,000／侯12,000；官位 相國10,000→郎中2,000；無爵無官1,000。全軍上限＝各將之和（可於出陣時加副將）。</div>
     <div class="field"><label>攜糧 Food（城內${fmt(c.food)}）：<b id="mil-food-val">${fmt(food)}</b></label><input type="range" id="mil-food" min="0" max="${c.food}" step="500" value="${Math.min(food, c.food)}"></div>
     <div class="hint">行軍一回合抵達。攻軍抵達後進入戰鬥；糧盡則士氣潰散減員。</div>
     <div id="mil-result"></div>`;
   const wire = (el) => {
     el.querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => { kind = b.dataset.kind; target = (kind === "attack" ? enemyTargets : ownTargets)[0]?.id ?? ""; refresh(); }));
-    el.querySelector("#mil-cmd").addEventListener("change", (e) => { commander = e.target.value; troops = Math.min(troops, commandCap(ui.state, commander)); refresh(); });
+    el.querySelector("#mil-cmd").addEventListener("change", (e) => { commander = e.target.value; vices = vices.filter((id) => id !== commander); troops = Math.min(troops, capNow()); refresh(); });
+    el.querySelectorAll("[data-vice]").forEach((cb) => cb.addEventListener("change", () => {
+      const id = cb.dataset.vice;
+      vices = cb.checked ? [...vices, id] : vices.filter((x) => x !== id);
+      troops = Math.min(troops, capNow());
+      refresh();
+    }));
     el.querySelector("#mil-target").addEventListener("change", (e) => { target = e.target.value; });
     el.querySelector("#mil-troops").addEventListener("input", (e) => { troops = +e.target.value; el.querySelector("#mil-troops-val").textContent = fmt(troops); });
     el.querySelector("#mil-food").addEventListener("input", (e) => { food = +e.target.value; el.querySelector("#mil-food-val").textContent = fmt(food); });
     el.querySelector("#mil-go").addEventListener("click", () => {
       if (!target) { el.querySelector("#mil-result").innerHTML = `<div class="result-msg no">請選目標。</div>`; return; }
       const fn = kind === "attack" ? attack : moveArmy;
-      const res = fn(ui.state, cityId, target, troops, commander, [], food);
+      const res = fn(ui.state, cityId, target, troops, commander, vices, food);
       if (res.ok) { closeModal(); beep(300, 0.12, "square"); saves.autosave(ui.state); render(); toast(kind === "attack" ? "出陣！" : "移駐！"); }
       else el.querySelector("#mil-result").innerHTML = `<div class="result-msg no">${esc(res.reason)}</div>`;
     });
@@ -1078,11 +1089,9 @@ function renderHexModal() {
   // ---- Duel overlay (單挑) ----
   if (hb.duel) {
     const D = hb.duel;
-    const a = hb.units.find((u) => u.id === D.aId), d = hb.units.find((u) => u.id === D.dId);
-    const ao = a?.officerId ? s.officers[a.officerId] : null, doff = d?.officerId ? s.officers[d.officerId] : null;
-    const playerIsA = a?.side === playerSide;
+    const playerIsA = D.aSide === playerSide;
     const myHP = playerIsA ? D.aHP : D.dHP, foeHP = playerIsA ? D.dHP : D.aHP;
-    const myName = playerIsA ? ao?.name : doff?.name, foeName = playerIsA ? doff?.name : ao?.name;
+    const myName = playerIsA ? D.aName : D.dName, foeName = playerIsA ? D.dName : D.aName;
     el.innerHTML = `<div class="modal">
       <div class="modal-head"><h3>單挑・${esc(myName ?? "")} 對 ${esc(foeName ?? "")} <span class="weather-tag">第${D.round}回合</span></h3></div>
       <div class="modal-body">
