@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createGame, attack, endTurn } from "../games/ws-engine.mjs";
-import { createHexBattle, hexNeighbors, hexDist, hexPixel, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, checkConclusion, syncAggregates, HEX_COLS, HEX_ROWS } from "../games/ws-hexbattle.mjs";
+import { createHexBattle, hexNeighbors, hexDist, hexPixel, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, checkConclusion, syncAggregates, councilStart, HEX_COLS, HEX_ROWS } from "../games/ws-hexbattle.mjs";
 
 function playerBattle(seed = 777) {
   const state = createGame("changping", "qin", "normal", seed);
@@ -65,6 +65,7 @@ test("hex attack reduces target troops and keeps aggregates consistent", () => {
 test("hex AI phase + end round advances and can conclude", () => {
   const { state, battle } = playerBattle();
   const hb = createHexBattle(state, battle);
+  councilStart(state, hb, "assault"); // council precedes the first player phase
   for (let i = 0; i < 14 && !hb.concluded; i++) hexEndPlayerPhase(state, hb);
   assert.ok(hb.concluded, "hex battle concludes within round cap");
   assert.ok(["attacker", "defender", "retreat"].includes(hb.result));
