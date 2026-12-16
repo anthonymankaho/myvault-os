@@ -178,7 +178,7 @@ function renderGame() {
         </div>
       </div>
       <div class="main">
-        <div class="map-wrap" id="map-wrap">${renderMap(s)}<div class="map-hint">點選城市以管理 · 真實地形底圖（海岸・山脈・江河）＋勢力範圍色圈</div></div>
+        <div class="map-wrap" id="map-wrap">${renderMap(s)}<div class="map-hint">點選城市以管理 · 地形底圖：山脈・江河・林地・關隘 · 象牙色曲線＝道路（虛線＝山道）· 色圈＝勢力範圍</div></div>
         <div class="side">
           <div class="tabs">
             ${[["city", "城市"], ["officers", "武將"], ["military", "軍事"], ["diplomacy", "外交"], ["intel", "情報"], ["log", "事件"]].map(([k, label]) => `<button class="tab ${ui.tab === k ? "sel" : ""}" data-tab="${k}">${label}</button>`).join("")}
@@ -237,6 +237,49 @@ function renderBaseMap() {
     for (let i = 0; i < n; i++) d += `M${x + i * 12},${y} l6,-11 l6,11 `;
     return `<path d="${d}" fill="none" stroke="${range}" stroke-width="2" stroke-linejoin="round" opacity="0.85"/>`;
   };
+  // Shaded ridge belts along real range spines (original hand-authored art).
+  const ridge = (pts, step = 11) => {
+    let out = "";
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+      const n = Math.max(1, Math.round(Math.hypot(x2 - x1, y2 - y1) / step));
+      for (let j = 0; j < n; j++) {
+        const t = j / n;
+        const x = x1 + (x2 - x1) * t + (((i * 7 + j * 13) % 5) - 2) * 2;
+        const y = y1 + (y2 - y1) * t + (((i * 5 + j * 11) % 5) - 2) * 1.5;
+        const h = 9 + ((i * 3 + j * 7) % 4) * 2;
+        out += `<path d="M${(x - 8).toFixed(1)},${(y + 5).toFixed(1)} L${x.toFixed(1)},${(y - h).toFixed(1)} L${(x + 8).toFixed(1)},${(y + 5).toFixed(1)} Z" fill="#31402f" fill-opacity="0.8" stroke="#5a6a4a" stroke-width="1"/>`;
+        out += `<path d="M${x.toFixed(1)},${(y - h).toFixed(1)} L${(x + 3.5).toFixed(1)},${(y - h + 5).toFixed(1)} L${(x + 0.5).toFixed(1)},${(y - h + 5).toFixed(1)} Z" fill="#93a383" fill-opacity="0.45"/>`;
+      }
+    }
+    return out;
+  };
+  const trees = (x, y, n = 4) => {
+    let out = "";
+    for (let i = 0; i < n; i++) {
+      const dx = (i % 3) * 9 - 9, dy = Math.floor(i / 3) * 8;
+      out += `<path d="M${x + dx},${y + dy + 4} l4,-8 l4,8 z" fill="#2f4a2f" fill-opacity="0.9"/>`;
+    }
+    return out;
+  };
+  const ranges =
+    ridge([[468, 105], [466, 150], [470, 190], [474, 225], [480, 250]]) +   // 太行
+    ridge([[245, 320], [290, 318], [335, 316], [380, 318], [420, 322]]) +   // 秦嶺
+    ridge([[560, 80], [600, 72], [640, 70], [675, 78]]) +                   // 燕山
+    ridge([[320, 405], [345, 420], [365, 438]]) +                           // 巫山
+    ridge([[620, 232], [640, 236], [658, 240]]) +                           // 泰山
+    ridge([[520, 360], [560, 368], [600, 372]]) +                           // 大別山
+    ridge([[430, 540], [480, 548], [530, 545], [580, 540]]) +               // 南嶺
+    ridge([[150, 300], [180, 330], [200, 360]]) +                           // 隴山
+    ridge([[120, 375], [160, 368], [200, 375]]) +                           // 蜀北山地
+    ridge([[700, 440], [730, 455], [760, 470]]) +                           // 江南丘陵
+    ridge([[820, 50], [840, 80]]);                                          // 遼東山地
+  const forests =
+    trees(450, 500, 6) + trees(510, 512, 5) + trees(560, 498, 4) +          // 楚南
+    trees(720, 452, 5) + trees(752, 470, 4) +                               // 江東
+    trees(830, 62, 4) + trees(852, 92, 3) +                                 // 遼東
+    trees(140, 432, 4) + trees(182, 442, 3) +                               // 蜀
+    trees(600, 452, 4);                                                     // 彭蠡以南
   // Regional terrain tinting (original hand-authored regions, approximate).
   const terrainTint = `
     <g stroke="none">
@@ -251,7 +294,7 @@ function renderBaseMap() {
       <path d="M120,380 L260,370 L280,440 L200,470 L130,450 Z" fill="#3a6a3a" fill-opacity="0.07"/>
     </g>`;
   return `
-    ${terrainTint}
+    ${terrainTint}${ranges}${forests}
     <path d="${coast}" fill="${sea}" fill-opacity="0.6"/>
     <path d="${coast}" fill="none" stroke="#4a7a9a" stroke-opacity="0.55" stroke-width="1.5"/>
     <g fill="none" stroke="${river}" stroke-opacity="0.55" stroke-width="3" stroke-linecap="round">
@@ -263,8 +306,12 @@ function renderBaseMap() {
       <path d="M470,340 C510,342 548,340 588,338 C628,336 668,336 700,336 C720,336 730,340 740,344" stroke-width="2.5"/>
       <path d="M140,440 C200,436 260,430 320,428 C380,426 420,424 449,423 C490,420 520,412 560,404 C600,398 640,394 680,392 C720,390 740,390 758,390 C775,389 785,384 795,378" stroke-width="4"/>
       <path d="M258,330 C300,340 340,352 380,368 C410,380 430,398 449,410 C455,416 452,420 449,423" stroke-width="2.5"/>
-      <path d="M478,493 C476,470 474,455 470,445" stroke-width="2"/>
-      <path d="M600,470 C600,455 600,445 600,436" stroke-width="2"/>
+      <path d="M470,540 C474,512 476,500 478,493 C476,470 474,455 470,445" stroke-width="2.5"/>
+      <path d="M610,520 C605,495 600,480 600,470 C600,455 600,445 600,436" stroke-width="2.5"/>
+      <path d="M190,372 C220,396 260,415 300,428" stroke-width="2"/>
+      <path d="M430,250 C445,262 455,270 462,276" stroke-width="1.8"/>
+      <path d="M604,102 C620,122 640,140 655,155" stroke-width="1.8"/>
+      <path d="M520,320 C540,330 560,336 588,338" stroke-width="1.8"/>
     </g>
     <g fill="${lake}" fill-opacity="0.5" stroke="#4a8a9a" stroke-opacity="0.4">
       <ellipse cx="455" cy="440" rx="34" ry="16"/>
@@ -274,10 +321,7 @@ function renderBaseMap() {
       <ellipse cx="540" cy="196" rx="14" ry="8"/>
       <ellipse cx="600" cy="262" rx="14" ry="8"/>
     </g>
-    ${peaks(466, 120, 3)}${peaks(466, 150, 4)}${peaks(470, 190, 3)}${peaks(472, 222, 3)}
-    ${peaks(250, 318, 6)}${peaks(330, 316, 5)}
-    ${peaks(618, 236, 2)}${peaks(362, 282, 2)}${peaks(342, 420, 3)}${peaks(596, 80, 4)}
-    ${peaks(180, 400, 3)}${peaks(500, 470, 3)}
+    ${peaks(362, 282, 2)}
     <g font-family="serif" fill="${lbl}" fill-opacity="0.75" font-size="12">
       <text x="418" y="250">河水</text><text x="560" y="414">江水</text><text x="600" y="332">淮水</text>
       <text x="292" y="282">渭水</text><text x="436" y="205">汾水</text><text x="344" y="352">漢水</text><text x="636" y="240">濟水</text>
@@ -286,6 +330,7 @@ function renderBaseMap() {
     <g font-family="serif" fill="${mlbl}" fill-opacity="0.8" font-size="11">
       <text x="452" y="460">雲夢澤</text><text x="462" y="488">洞庭</text><text x="592" y="460">彭蠡澤</text><text x="732" y="414">具區</text>
       <text x="492" y="176">太行</text><text x="300" y="332">秦嶺</text><text x="640" y="232">泰山</text><text x="372" y="296">華山</text><text x="330" y="436">巫山</text><text x="606" y="72">燕山</text>
+      <text x="548" y="386">大別山</text><text x="492" y="562">南嶺</text><text x="168" y="352">隴山</text><text x="716" y="486">江南丘陵</text>
     </g>`;
 }
 
@@ -311,12 +356,21 @@ function renderMap(s) {
       territories += `<path d="${d}" fill="none" stroke="${color}" stroke-opacity="0.5" stroke-width="1.5" stroke-dasharray="6,3" stroke-linejoin="round"/>`;
     }
   }
+  // Roads: ivory curved causeways between adjacent cities (RTK-style road
+  // language, original geometry). Mountain/pass legs render as dashed trails.
   let edges = "";
   const drawn = new Set();
   for (const c of active) for (const adj of c.adjacent) {
     const n = s.cities[adj]; if (!n?.active) continue;
     const key = [c.id, adj].sort().join("-"); if (drawn.has(key)) continue; drawn.add(key);
-    edges += `<line x1="${c.x}" y1="${c.y}" x2="${n.x}" y2="${n.y}" stroke="#2c3a33" stroke-width="1" stroke-dasharray="3,4"/>`;
+    const dx = n.x - c.x, dy = n.y - c.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const bend = (((c.id.length * 7 + adj.length * 13) % 2) ? 1 : -1) * Math.min(14, len * 0.12);
+    const cx = (c.x + n.x) / 2 - (dy / len) * bend, cy = (c.y + n.y) / 2 + (dx / len) * bend;
+    const d = `M${c.x},${c.y} Q${cx.toFixed(1)},${cy.toFixed(1)} ${n.x},${n.y}`;
+    const rough = ["mountain", "pass"].includes(c.terrain) || ["mountain", "pass"].includes(n.terrain);
+    edges += `<path d="${d}" fill="none" stroke="#0c1210" stroke-opacity="0.55" stroke-width="4.5" stroke-linecap="round"/>`;
+    edges += `<path d="${d}" fill="none" stroke="#e8dcc0" stroke-opacity="${rough ? 0.5 : 0.75}" stroke-width="2.2" stroke-linecap="round"${rough ? ' stroke-dasharray="5,4"' : ""}/>`;
   }
   let nodes = "";
   for (const c of active) {
@@ -327,6 +381,7 @@ function renderMap(s) {
       ${sel ? `<circle cx="${c.x}" cy="${c.y}" r="${r + 7}" fill="none" stroke="#e6c65a" stroke-width="2"><animate attributeName="r" values="${r + 5};${r + 9};${r + 5}" dur="2s" repeatCount="indefinite"/></circle>` : ""}
       <circle class="dot" cx="${c.x}" cy="${c.y}" r="${r}" fill="${color}" stroke="#0c1210" stroke-width="2"/>
       ${c.tier === "capital" ? `<circle cx="${c.x}" cy="${c.y}" r="${r - 3.5}" fill="#0c1210"/>` : ""}
+      ${c.terrain === "pass" ? `<g transform="translate(${c.x + r + 3},${c.y - 6})"><path d="M0,9 h12 v-6 h-2 v-2 h-2 v2 h-4 v-2 h-2 v2 h-2 z" fill="#e8dcc0" fill-opacity="0.9" stroke="#0c1210" stroke-width="0.8"/></g>` : ""}
       <text class="city-label" x="${c.x}" y="${c.y - r - 5}" text-anchor="middle">${esc(c.name)}</text>
       <text class="city-troops" x="${c.x}" y="${c.y + r + 11}" text-anchor="middle">${fmt(c.troops)}</text>
     </g>`;
@@ -340,7 +395,8 @@ function renderMap(s) {
     const color = stateColor(a.state);
     armies += `<g><rect x="${x - 15}" y="${y - 10}" width="30" height="20" rx="4" fill="#0c1210" stroke="${color}" stroke-width="1.5"/><text x="${x}" y="${y + 4}" text-anchor="middle" font-size="10" fill="${color}">${a.kind === "attack" ? "⚔" : "➤"}${Math.round(a.troops / 1000)}k</text></g>`;
   }
-  const legend = Object.keys(byState).map((k) => `<span class="legend-chip" data-legend="${k}" style="color:${stateColor(k)};border-color:${stateColor(k)}66">${stateName(k)}</span>`).join("");
+  const legend = Object.keys(byState).map((k) => `<span class="legend-chip" data-legend="${k}" style="color:${stateColor(k)};border-color:${stateColor(k)}66">${stateName(k)}</span>`).join("")
+    + `<span class="legend-chip" style="color:#93a383;border-color:#93a38366;cursor:default">山地</span><span class="legend-chip" style="color:#5a8aaa;border-color:#5a8aaa66;cursor:default">河流</span><span class="legend-chip" style="color:#e8dcc0;border-color:#e8dcc066;cursor:default">道路</span><span class="legend-chip" style="color:#4a7a4a;border-color:#4a7a4a66;cursor:default">林地</span><span class="legend-chip" style="color:#e8dcc0;border-color:#e8dcc066;cursor:default">關隘</span>`;
   return `<svg viewBox="110 30 800 520" preserveAspectRatio="xMidYMid meet">
     <rect x="110" y="30" width="800" height="520" fill="transparent"/>
     ${renderBaseMap()}${territories}${edges}${nodes}${armies}
@@ -899,7 +955,7 @@ function openHelp() {
       ・<b>史實</b>：據《左傳》《史記》《戰國策》及楊寬《戰國史》、童書業《春秋史》框架。<br>
       ・<b>演義</b>：取材《東周列國志》（馮夢龍／蔡元放）——小說演義，非史實，已標記。<br>
       ・<b>待考</b>：Historical verification required——不確定之年代／歸屬／名諱，標記而非虛構。<br>
-      武將能力值為<b>遊戲設計估值</b>，非歷史數據。地圖為<b>原創古風地理底圖</b>：海岸、渤海／黃海／東海、河水／江水／淮水／濟水／渭水／汾水／漢水、雲夢澤／洞庭／彭蠡澤／具區、太行／秦嶺／泰山／華山／巫山／燕山；城市坐標對照真實地理位置（經緯投影）， state 疆界為近似。生年不詳者年齡為估算。<br><br>
+      武將能力值為<b>遊戲設計估值</b>，非歷史數據。地圖為<b>原創古風地理底圖</b>：海岸、渤海／黃海／東海、河水／江水／淮水／濟水／渭水／汾水／漢水及其支流、雲夢澤／洞庭／彭蠡澤／具區、太行／秦嶺／泰山／華山／巫山／燕山／大別山／南嶺／隴山山脈帶、林地、關隘城門；象牙色曲線為道路（虛線為山道），連接相鄰城市；城市坐標對照真實地理位置（經緯投影），勢力色圈為近似疆界。生年不詳者年齡為估算。<br><br>
       <b style="color:var(--bronze2)">劇本</b>：前506柏舉之戰（春秋）、前350商鞅變法、前318合縱連橫、前284樂毅破齊／田單復齊、前260長平之戰、前238秦王親政。涵蓋孫臏、龐涓、商鞅、蘇秦、張儀、樂毅、田單、白起、廉頗、李牧、王翦、秦始皇等。
     </div>`;
   openModal("說明 Help", body, `<button class="btn btn-primary" id="modal-cancel">明白</button>`, true);

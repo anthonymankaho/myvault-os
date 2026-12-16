@@ -60,7 +60,7 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - **爵位 Ranks**: per-state rank, bonus applies to the **ruler only**. Initial historical ranks: 周/楚/吳/越=王 (楚吳越 self-styled), 宋=公, 秦/鄭=伯, others=侯. Bonus follows the throne on succession.
 - **官階 Offices**: 相國(楚稱令尹)+10・上將軍+9・上卿+8・亞卿+7・卿+6・五大夫+5・上大夫+4・中大夫+3・下大夫+2・郎中+1. Limited top slots (1/1/2/2/3/4), appointment fee 100–500金 from the capital; ruler cannot hold an office; historical seeding per scenario; AI auto-appoints. Effective stats always recomputed from `baseStats` so dismissal restores exact values.
 - **天子令** (playing 周 only): 公敵 (all states turn hostile/war with the target, cooldown 12), 封爵 (target rank +1 step, its affinity toward 周 +20, cooldown 6), 收稅 (states with affinity>30 pay 10% of capital gold; refusers at 11–30 lose 5 affinity, cooldown 12).
-- **Map**: real-terrain base map upgraded (Liaodong/Shandong peninsulas, Bohai bay, regional terrain tinting) and per-city territory spheres at 22% opacity + dashed hull border — 勢力範圍 clearly visible.
+- **Map**: real-terrain base map upgraded (Liaodong/Shandong peninsulas, Bohai bay, regional terrain tinting) and per-city territory spheres at 22% opacity + dashed hull border — 勢力範圍 clearly visible. Terrain layer (2026-12-16, RTK8-style road language, all original SVG): shaded ridge belts for 太行/秦嶺/燕山/巫山/泰山/大別山/南嶺/隴山/江南丘陵/遼東, forest glyphs, river tributaries (湘/贛/嘉陵/洛/海/汝), ivory curved **roads** between adjacent cities (dashed = mountain trail), pass-gate icons at 關隘 cities, terrain legend chips.
 - **Saves**: `GAME_VERSION` 1→2; v1 saves are rejected by validation (start a new game or import a v2 export).
 
 ## Historical sources & provenance
