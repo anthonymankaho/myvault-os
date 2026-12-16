@@ -5,6 +5,7 @@
 // AI varied but not erratic. Receives an `api` (engine actions) to avoid cycles.
 
 import { PERSONALITIES, STATE_TROOP_MIX, DEFAULT_TROOP_MIX, TROOP_TYPES } from "./ws-data.mjs";
+import { OFFICES } from "./ws-court.mjs";
 import { clamp, round, chance, pick, randomInt } from "./ws-util.mjs";
 
 const citiesOf = (state, key) => Object.values(state.cities).filter((c) => c.active && c.state === key);
@@ -141,6 +142,22 @@ export function runAiTurn(state, key, api) {
   const ctx = { pers, aggression: pers.aggression * diff, border: false, troopShort: false };
   const t = totals(state, key);
   ctx.troopShort = t.troops < t.cities * 18000;
+
+  // 0) court: fill highest free offices with the best officers (max 3/turn)
+  const cap = citiesOf(state, key).find((c) => c.tier === "capital") ?? citiesOf(state, key)[0];
+  if (cap && api.appointOffice) {
+    const statSum = (o) => o.stats.lead + o.stats.war + o.stats.int + o.stats.pol + o.stats.cha;
+    let appointed = 0;
+    for (const spec of OFFICES) {
+      if (appointed >= 3) break;
+      if (cap.gold < spec.fee) continue;
+      if (spec.slots != null && officersOf(state, key).filter((o) => o.office === spec.key).length >= spec.slots) continue;
+      const cand = officersOf(state, key).filter((o) => o.id !== st.ruler && !o.office).sort((a, b) => statSum(b) - statSum(a))[0];
+      if (!cand) break;
+      const res = api.appointOffice(cand.id, spec.key);
+      if (res?.ok) { appointed += 1; actions.push(`${st.name}：任${cand.name}為${spec.name}`); }
+    }
+  }
 
   // 1) attacks (best first, limited per turn)
   const attacks = attackCandidates(state, key, ctx);

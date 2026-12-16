@@ -213,3 +213,23 @@ test("initial war only at affinity<=10: qin:zhao=-80 wars, qin:han=-60 does not"
   assert.equal(s.states.qin.relations.zhao.war, true);
   assert.equal(s.states.qin.relations.han.war, false);
 });
+
+// ---- Task 5: AI office auto-appointment ----
+import { endTurn, startPlayerPhase } from "../games/ws-engine.mjs";
+import { battleRound, autoTactic, finalizeBattle } from "../games/ws-battle.mjs";
+
+test("AI auto-appoints offices during its turn", () => {
+  const s = mk(); // player qin; wei has no historical seeds in changping
+  const before = officersOf(s, "wei").filter((o) => o.office).length;
+  assert.equal(before, 0);
+  endTurn(s);
+  for (const b of s.pendingBattles) {
+    let guard = 0;
+    while (!b.concluded && guard < 40) { battleRound(s, b, autoTactic(s, b, "attacker")); guard++; }
+    if (!b.concluded) { b.concluded = true; b.result = "retreat"; }
+    finalizeBattle(s, b);
+  }
+  startPlayerPhase(s);
+  const after = officersOf(s, "wei").filter((o) => o.office).length;
+  assert.ok(after > before, `wei offices ${before} -> ${after}`);
+});
