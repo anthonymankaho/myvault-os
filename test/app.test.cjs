@@ -405,3 +405,41 @@ test("AI Group opens in a new tab and the chat page does not collect API keys", 
   );
   assert.match(index, /data-view="ai-group"/);
 });
+
+test("pinned stocktaking report cards render with an empty vault and survive company filters", () => {
+  const w = workspace();
+  const html = w.run('pinnedReportHtml("reports")');
+  assert.match(html, /MHK Electronic Stocktaking 2026/);
+  assert.match(html, /MEL Electronic Stocktaking 2026/);
+  assert.match(html, /MHK_Electronic_Stocktaking_2026\.html/);
+  assert.match(html, /MEL_Electronic_Stocktaking_2025\.html/);
+  assert.match(html, /Pinned/);
+  assert.ok(!html.includes("data-edit"), "pinned cards must not bind edit handlers");
+  assert.ok(!html.includes("data-delete"), "pinned cards must not bind delete handlers");
+  w.run('ui.filters.reports = "MTC"; ui.search = "zzz-no-match";');
+  const filtered = w.run('pinnedReportHtml("reports")');
+  assert.match(filtered, /MHK Electronic Stocktaking 2026/);
+  assert.match(filtered, /MEL Electronic Stocktaking 2026/);
+  assert.equal(w.run('pinnedReportHtml("projects")'), "");
+});
+
+test("pinned report cards dedupe against vault records by id, url or name", () => {
+  const w = workspace();
+  w.run(`
+    state.vault.reports = [
+      { id: "eb20d9def1481436", name: "MHK Electronic Stocktaking 2026", company: "Other", url: "https://anthonymankaho.github.io/myvault-os/reports/MHK_Electronic_Stocktaking_2026.html" },
+    ];
+  `);
+  const html = w.run('pinnedReportHtml("reports")');
+  assert.ok(!html.includes("MHK Electronic Stocktaking 2026"), "MHK already in vault must not duplicate");
+  assert.match(html, /MEL Electronic Stocktaking 2026/);
+  w.run(`
+    state.vault.reports.push({ id: "melstock2026static", name: "MEL Electronic Stocktaking 2026", company: "Other", url: "https://anthonymankaho.github.io/myvault-os/reports/MEL_Electronic_Stocktaking_2025.html" });
+  `);
+  assert.equal(w.run('pinnedReportHtml("reports")'), "");
+});
+
+test("reports view prepends pinned cards before vault items", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "../app.js"), "utf8");
+  assert.ok(src.includes("pinnedReportHtml(key) + renderItems(key)"), "refreshCollectionItems must prepend pinned cards");
+});

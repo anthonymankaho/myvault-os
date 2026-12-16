@@ -95,6 +95,31 @@ const COLLECTIONS = {
   },
 };
 
+// Always-visible count-page links in the Report view, independent of vault/auth/local cache.
+// Never stored in state.vault: render-time only, deduped against vault records.
+const PINNED_REPORTS = [
+  {
+    id: "eb20d9def1481436",
+    name: "MHK Electronic Stocktaking 2026",
+    company: "Other",
+    period: "2026-12",
+    status: "Draft",
+    url: "https://anthonymankaho.github.io/myvault-os/reports/MHK_Electronic_Stocktaking_2026.html",
+    tags: ["MHK", "stocktaking", "count page"],
+    notes: "Carton pack count sheet (CTN × PCS + BAL). Counts save in this browser on this device.",
+  },
+  {
+    id: "melstock2026static",
+    name: "MEL Electronic Stocktaking 2026",
+    company: "Other",
+    period: "2026-12",
+    status: "Draft",
+    url: "https://anthonymankaho.github.io/myvault-os/reports/MEL_Electronic_Stocktaking_2025.html",
+    tags: ["MEL", "stocktaking", "count page"],
+    notes: "Carton pack count sheet (CTN × PCS + BAL). Master currently the 2025 print; regenerate for 2026 after PC import.",
+  },
+];
+
 const VIEWS = {
   home: { title: "Constellation" },
   control: { title: "Dashboard" },
@@ -1582,6 +1607,27 @@ function filteredItems(key) {
   );
 }
 
+function pinnedReportHtml(key) {
+  if (key !== "reports") return "";
+  const have = state.vault.reports || [];
+  const pinned = PINNED_REPORTS.filter(
+    (p) =>
+      !have.some(
+        (r) =>
+          String(r.id) === p.id ||
+          (r.url && String(r.url) === p.url) ||
+          String(r.name) === p.name,
+      ),
+  );
+  if (!pinned.length) return "";
+  return `<div class="item-list">${pinned
+    .map((p) => {
+      const badges = [p.company, p.period, p.status, "Pinned", ...p.tags];
+      return `<article class="item"><div class="item-top"><h2 class="item-name"><a href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(p.name)} ↗</a></h2></div><div class="item-meta">${badges.map((badge) => `<span class="badge" data-value="${escapeHtml(badge)}">${escapeHtml(badge)}</span>`).join("")}</div><p class="item-notes">${escapeHtml(p.notes)}</p></article>`;
+    })
+    .join("")}</div>`;
+}
+
 function renderItems(key) {
   const config = COLLECTIONS[key];
   const items = filteredItems(key);
@@ -1659,7 +1705,7 @@ function renderCollection(key) {
 
 function refreshCollectionItems(key) {
   const container = viewContainer.querySelector("#collection-items");
-  container.innerHTML = renderItems(key);
+  container.innerHTML = pinnedReportHtml(key) + renderItems(key);
   viewContainer.querySelector("#results-count").textContent =
     `${filteredItems(key).length} of ${state.vault[key].length} ${COLLECTIONS[key].title.toLowerCase()}`;
   container
