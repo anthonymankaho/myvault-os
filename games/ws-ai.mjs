@@ -144,6 +144,30 @@ export function runAiTurn(state, key, api) {
   const t = totals(state, key);
   ctx.troopShort = t.troops < t.cities * 18000;
 
+  // 0b) son-of-heaven holders (Zhou / emperors) use their commands situationaly
+  if (api.zhouCommand && (key === "zhou" || st.emperor) && chance(state, 0.5)) {
+    const others = Object.values(state.states).filter((x) => x.alive && x.key !== key);
+    const ready = (cmd) => (state.zhouCooldowns?.[`${key}:${cmd}`] ?? 0) <= state.turn;
+    const t = totals(state, key);
+    if (ready("tax") && t.gold < t.cities * 6000) {
+      const res = api.zhouCommand("tax", null, key);
+      if (res?.ok) actions.push(`${st.name}收稅諸侯`);
+    } else if (ready("enfeoff")) {
+      const cand = others.filter((x) => (x.rank ?? "hou") !== "wang" && (st.relations[x.key]?.value ?? 0) >= 20)
+        .sort((a, b) => (st.relations[b.key]?.value ?? 0) - (st.relations[a.key]?.value ?? 0))[0];
+      if (cand) {
+        const res = api.zhouCommand("enfeoff", cand.key, key);
+        if (res?.ok) actions.push(`${st.name}冊封${cand.name}`);
+      }
+    } else if (ready("publicEnemy")) {
+      const foe = others.find((x) => st.relations[x.key]?.war && totals(state, key).troops > 1.5 * totals(state, x.key).troops);
+      if (foe && chance(state, 0.3)) {
+        const res = api.zhouCommand("publicEnemy", foe.key, key);
+        if (res?.ok) actions.push(`${st.name}詔討${foe.name}`);
+      }
+    }
+  }
+
   // 0a) a strong king may claim the Mandate (稱帝)
   if (st.rank === "wang" && !st.emperor && key !== "zhou" && citiesOf(state, key).length >= 5 && chance(state, 0.03)) {
     const res = api.proclaimEmperor?.(key);

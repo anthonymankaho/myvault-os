@@ -135,10 +135,9 @@ export const ZHOU_COMMANDS = {
   tax: { name: "天子令・收稅", en: "Royal Tax", cooldown: 12, desc: "徵貢諸侯：對周好感>30者納其國都金10%，拒者（好感11–30）對周好感-5。" },
 };
 
-export function zhouCommand(state, cmd, targetKey) {
+export function zhouCommand(state, cmd, targetKey, holderKey = state.playerState) {
   const spec = ZHOU_COMMANDS[cmd];
   if (!spec) return { ok: false, reason: "未知天子令。" };
-  const holderKey = state.playerState;
   if (!isSonHolder(state, holderKey)) return { ok: false, reason: "天子令唯周室或稱帝之國可用。" };
   const holder = state.states[holderKey];
   if (!holder?.alive) return { ok: false, reason: "朝廷已亡。" };
@@ -251,6 +250,7 @@ export function applyAllegiance(state, stKey, empKey, choice) {
   const r = st.relations[empKey], rr = emp.relations[stKey];
   if (choice === "submit") {
     st.vassalOf = empKey;
+    st.vassalSince = state.turn;
     if (r) { r.war = false; r.nap = true; r.alliance = false; r.value = clamp(r.value + 20, -100, 100); }
     if (rr) { rr.war = false; rr.nap = true; }
     log(state, `${st.name}臣服於${emp.name}，歲貢納賦。`, "diplomacy");

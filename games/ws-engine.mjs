@@ -9,7 +9,7 @@ import { createBattle, autoResolveBattle, finalizeBattle } from "./ws-battle.mjs
 import { runAiTurn } from "./ws-ai.mjs";
 import { checkScriptedEvents, checkBattleEvents, rollRandomEvents, applyEventEffects } from "./ws-events.mjs";
 import { proposeDiplomacy, aiDiplomacy } from "./ws-diplomacy.mjs";
-import { INITIAL_RANKS, refreshStats, seedCourt, appointOffice, armyCap, proclaimEmperor } from "./ws-court.mjs";
+import { INITIAL_RANKS, refreshStats, seedCourt, appointOffice, armyCap, proclaimEmperor, zhouCommand } from "./ws-court.mjs";
 
 export const DIFFICULTIES = {
   easy: { name: "輕鬆", en: "Easy", aiResource: 0.85, aiAggression: 0.8, playerBonus: 1.15 },
@@ -637,6 +637,37 @@ function disbandArmy(state, army) {
   }
 }
 
+// Vassals break free when affinity soured (<20) or they outgrow the overlord
+// (power >1.2x), after 3 turns of vassalage; a dead overlord frees them at once.
+export function checkRebellions(state) {
+  const rebels = [];
+  const power = (key) => {
+    const t = stateTotals(state, key);
+    return t.troops + t.gold * 0.5 + t.cities * 5000;
+  };
+  for (const st of Object.values(state.states)) {
+    if (!st.alive || !st.vassalOf) continue;
+    const over = state.states[st.vassalOf];
+    if (!over?.alive) {
+      log(state, `${over?.name ?? "宗主"}已亡，${st.name}自立。`, "diplomacy");
+      st.vassalOf = null;
+      rebels.push(st.key);
+      continue;
+    }
+    if (state.turn - (st.vassalSince ?? state.turn) < 3) continue;
+    const aff = Math.round(((st.relations[st.vassalOf]?.value ?? 0) + 100) / 2);
+    if (aff < 20 || power(st.key) > 1.2 * power(st.vassalOf)) {
+      const r = st.relations[st.vassalOf], rr = over.relations[st.key];
+      if (r) { r.value = -50; r.war = true; r.nap = false; r.alliance = false; }
+      if (rr) { rr.value = -50; rr.war = true; rr.nap = false; rr.alliance = false; }
+      log(state, `${st.name}叛離${over.name}自立，兩國開戰！`, "diplomacy");
+      st.vassalOf = null;
+      rebels.push(st.key);
+    }
+  }
+  return rebels;
+}
+
 export function applyTribute(state) {
   for (const st of Object.values(state.states)) {
     if (!st.alive || !st.vassalOf) continue;
@@ -684,6 +715,7 @@ function upkeep(state) {
 
   // vassal tribute: a surrendered state pays its overlord each turn
   applyTribute(state);
+  checkRebellions(state);
 
   // officer loyalty drift, aging, wounds
   for (const officer of Object.values(state.officers)) {
@@ -796,6 +828,7 @@ function buildApi(state) {
     appointGovernor: (cityId, officerId) => appointGovernor(state, cityId, officerId),
     appointOffice: (officerId, officeKey) => appointOffice(state, officerId, officeKey),
     proclaimEmperor: (key) => proclaimEmperor(state, key),
+    zhouCommand: (cmd, target, holder) => zhouCommand(state, cmd, target, holder),
     moveArmy: (fromId, toId, troops, commanderId, officerIds, food) => moveArmy(state, fromId, toId, troops, commanderId, officerIds, food),
     attack: (fromId, targetId, troops, commanderId, officerIds, food) => attack(state, fromId, targetId, troops, commanderId, officerIds, food),
     stratagem: (cityId, officerId, type, targetCityId, targetOfficerId) => stratagem(state, cityId, officerId, type, targetCityId, targetOfficerId),

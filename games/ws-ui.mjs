@@ -13,7 +13,7 @@ import {
 import { DIPLOMACY_ACTIONS } from "./ws-diplomacy.mjs";
 import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
-import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats } from "./ws-hexbattle.mjs";
+import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS } from "./ws-hexbattle.mjs";
 import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder } from "./ws-court.mjs";
 import { checkBattleEvents } from "./ws-events.mjs";
 import { SaveManager, localStorageAdapter } from "./ws-save.mjs";
@@ -1160,6 +1160,7 @@ function renderHexModal() {
         ${hb.concluded ? `<button class="btn btn-primary" id="hex-done">繼續 ▶</button>`
         : hb.phase === "council" ? `${Object.entries(POLICIES).map(([k, v]) => `<button class="btn btn-sm ${hb.policy === k ? "sel" : ""}" data-policy="${k}" title="${v.desc}">${v.name}</button>`).join("")}<button class="btn btn-primary" id="hex-start">開戰 ▶</button><span class="hint">軍議：點己方棋子→點綠區格佈陣；選方針後開戰。</span>`
         : `<button class="btn btn-primary" id="hex-end">結束回合 ▶</button><button class="btn btn-danger" id="hex-retreat">撤退</button><button class="btn" id="hex-auto">快速結算</button>
+          ${hb.selected && hb.selected.side === playerSide && hb.targets.length ? `<span class="hint">戰法:</span>${Object.entries(HEX_TACTICS).map(([k, v]) => `<button class="btn btn-sm ${(hb.tactic ?? "assault") === k ? "sel" : ""}" data-htactic="${k}" title="${v.desc}">${v.name}</button>`).join("")}` : ""}
           ${hb.selected && hb.selected.side === playerSide ? `<button class="btn btn-sm" id="hex-duel">單挑</button><button class="btn btn-sm" id="hex-hide">埋伏</button><span class="pill">領兵上限${fmt(commandCap(s, hb.selected.officerId))}</span>` : ""}`}
       </div>
       ${hb.concluded ? `<div class="result-msg ${hb.result === "attacker" ? (playerSide === "att" ? "ok" : "no") : (playerSide === "att" ? "no" : "ok")}">戰畢：${hb.result === "attacker" ? city.name + "陷落" : hb.result === "defender" ? "攻軍潰敗" : "攻軍撤退"}。</div>` : ""}
@@ -1183,7 +1184,7 @@ function renderHexModal() {
       hb.selected = u; hb.reachable = hexReachable(s, hb, u); hb.targets = hexAttackTargets(s, hb, u);
       renderHexModal(); return;
     }
-    if (hb.selected && hb.targets.some((t) => !t.fort && t.id === u.id)) { hexAttack(s, hb, hb.selected, u); beep(200, 0.1, "sawtooth"); hb.selected = null; hb.reachable = []; hb.targets = []; after(); }
+    if (hb.selected && hb.targets.some((t) => !t.fort && t.id === u.id)) { hexAttack(s, hb, hb.selected, u, hb.tactic ?? "assault"); beep(200, 0.1, "sawtooth"); hb.selected = null; hb.reachable = []; hb.targets = []; hb.tactic = null; after(); }
   }));
   el.querySelectorAll(".hex-cell").forEach((p) => p.addEventListener("click", () => {
     if (hb.concluded || !hb.selected) return;
@@ -1193,10 +1194,11 @@ function renderHexModal() {
       if (!res.ok) toast(res.reason);
       renderHexModal(); return;
     }
-    if (hb.targets.some((t) => t.fort && t.c === c && t.r === r)) { hexAttack(s, hb, hb.selected, { fort: true, c, r }); beep(160, 0.12, "sawtooth"); hb.selected = null; hb.reachable = []; hb.targets = []; after(); return; }
+    if (hb.targets.some((t) => t.fort && t.c === c && t.r === r)) { hexAttack(s, hb, hb.selected, { fort: true, c, r }, "assault"); beep(160, 0.12, "sawtooth"); hb.selected = null; hb.reachable = []; hb.targets = []; hb.tactic = null; after(); return; }
     if (hb.reachable.some(([rc, rr]) => rc === c && rr === r)) { hexMove(s, hb, hb.selected, c, r); hb.selected = null; hb.reachable = []; hb.targets = []; after(); }
   }));
   el.querySelectorAll("[data-policy]").forEach((b) => b.addEventListener("click", () => { hb.policy = b.dataset.policy; renderHexModal(); }));
+  el.querySelectorAll("[data-htactic]").forEach((b) => b.addEventListener("click", () => { hb.tactic = b.dataset.htactic; renderHexModal(); }));
   el.querySelector("#hex-start")?.addEventListener("click", () => { councilStart(s, hb, hb.policy ?? "assault"); renderHexModal(); });
   el.querySelector("#hex-duel")?.addEventListener("click", () => {
     const u = hb.selected;

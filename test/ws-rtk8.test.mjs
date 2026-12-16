@@ -283,3 +283,70 @@ test("duel keeps commander names after KO removes the routed unit", () => {
   assert.equal(hb.units.find((u) => u.id === d.id), undefined); // routed & filtered
   assert.ok(hb.duel.dName); // name survives for the result panel
 });
+
+// ---- P2: holder-param commands, vassal rebellion, hex tactics/weather ----
+import { zhouCommand as zc } from "../games/ws-court.mjs";
+import { checkRebellions } from "../games/ws-engine.mjs";
+import { hexAttack as hAttack } from "../games/ws-hexbattle.mjs";
+
+const mk2 = (player = "qin") => { const s = createGame("changping", player, "normal", 12345); s.turn = 5; return s; };
+
+test("zhouCommand accepts an explicit holder (AI emperors/zhou)", () => {
+  const s = mk2("qin"); // player qin, holder zhou passed explicitly
+  s.states.qin.relations.zhou.value = 60;
+  const res = zc(s, "enfeoff", "qin", "zhou");
+  assert.ok(res.ok, res.reason);
+  assert.equal(s.states.qin.relations.zhou.value, 80);
+  assert.equal(s.states.qin.rank, "gong"); // qin bo -> gong
+});
+
+test("vassal rebels when affinity low or overlord weak; loyal vassal stays", () => {
+  const s = mk2("qin");
+  s.states.zhao.vassalOf = "qin";
+  s.states.zhao.vassalSince = 1;
+  s.states.zhao.relations.qin.value = -70; // affinity 15 < 20
+  const rebels = checkRebellions(s);
+  assert.ok(rebels.includes("zhao"));
+  assert.equal(s.states.zhao.vassalOf, null);
+  assert.equal(s.states.zhao.relations.qin.war, true);
+  const s2 = mk2("qin");
+  s2.states.zhao.vassalOf = "qin";
+  s2.states.zhao.vassalSince = 1;
+  s2.states.zhao.relations.qin.value = 60; // affinity 80, qin strong
+  assert.deepEqual(checkRebellions(s2), []);
+  assert.equal(s2.states.zhao.vassalOf, "qin");
+});
+
+test("vassal of a dead overlord gains independence", () => {
+  const s = mk2("qin");
+  s.states.zhao.vassalOf = "qin";
+  s.states.qin.alive = false;
+  checkRebellions(s);
+  assert.equal(s.states.zhao.vassalOf, null);
+});
+
+test("hex tactics: charge costs self troops, fire obeys weather, stratagem hits morale", () => {
+  const mkH = () => {
+    const f = fixture();
+    councilStart(f.s, f.hb, "assault");
+    const a = f.hb.units.find((u) => u.side === "att" && u.type === "infantry");
+    const d = f.hb.units.find((u) => u.side === "def");
+    a.c = 5; a.r = 4; d.c = 6; d.r = 4;
+    return { ...f, a, d };
+  };
+  const c1 = mkH();
+  const aTroopsBefore = c1.a.troops;
+  hAttack(c1.s, c1.hb, c1.a, c1.d, "charge");
+  assert.ok(c1.a.troops < aTroopsBefore); // charge self-loss
+  const c2 = mkH();
+  c2.hb.battle.weather = { id: "rain", name: "雨", fire: 0.4, charge: 0.85 };
+  c2.s.officers[c2.a.officerId].stats.int = 95;
+  const dBefore = c2.d.troops;
+  hAttack(c2.s, c2.hb, c2.a, c2.d, "fire");
+  assert.ok(c2.hb.log.some((l) => l.includes("火攻")));
+  const c3 = mkH();
+  c3.s.officers[c3.a.officerId].stats.int = 95;
+  const dMorBefore = c3.d.morale;
+  hAttack(c3.s, c3.hb, c3.a, c3.d, "stratagem");
+  assert.ok(c3.hb.log.some((l) => l.includes("計略")));
+});

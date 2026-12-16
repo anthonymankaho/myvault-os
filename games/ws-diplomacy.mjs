@@ -149,6 +149,7 @@ export function proposeDiplomacy(state, action, fromKey, toKey, officerId, optio
       const prob = clamp(0.3 + (ratio - 2) / 4 + cha / 300, 0.1, 0.9) * dipMult;
       if (chance(state, prob)) {
         to.vassalOf = fromKey;
+        to.vassalSince = state.turn;
         r.nap = true; r.war = false;
         adjustRelation(state, fromKey, toKey, 40);
         const tribute = round(5000 * ratio);

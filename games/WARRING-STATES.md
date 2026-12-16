@@ -87,6 +87,12 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - **Defender field cap + militia**: at battle creation the garrison splits into field army (sum of defender officers' caps, min 5,000) and militia; militia returns to the garrison on successful defense/retreat and disperses on capture. Keeps sieges winnable in both hex and auto-resolve layers.
 - **Duel result names** survive KO (names/sides stored on the duel object, not looked up from routed units).
 
+## P2 (2026-12-16)
+
+- **AI son-holder commands**: Zhou and emperor AI use 收稅 when gold-poor, 封爵 on the friendliest sub-王 state, 公敵 on a weaker war enemy (50%/turn gate, per-holder cooldowns). `zhouCommand(state, cmd, target, holderKey)` now takes an explicit holder.
+- **Vassal rebellion 臣服叛離**: after 3 turns of vassalage, a vassal breaks free (war, affinity 25) if affinity <20 or its power >1.2× the overlord's; a dead overlord frees vassals immediately. Checked each upkeep (`checkRebellions`).
+- **Hex tactics + weather 戰棋戰法+天氣**: per-attack tactics 強攻/突擊/火攻/計略 with the strategic formula's multipliers (charge self-loss + counter ×1.2, fire weather/terrain gates, stratagem int duel); weather now matters on the hex board; AI picks tactics heuristically; tactic buttons appear when a target is selected.
+
 ## Historical sources & provenance
 
 Every event and uncertain datum is tagged:

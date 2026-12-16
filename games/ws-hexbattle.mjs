@@ -4,9 +4,9 @@
 // morale, supply and a fort (city wall). Aggregates are synced back to
 // battle.army / city so the strategic engine, saves and tests stay consistent.
 
-import { TROOP_TYPES } from "./ws-data.mjs";
+import { TROOP_TYPES, TERRAIN_EFFECTS } from "./ws-data.mjs";
 import { clamp, round, chance, jitter, randomInt } from "./ws-util.mjs";
-import { traitMult } from "./ws-engine.mjs";
+import { traitMult, setTroops } from "./ws-engine.mjs";
 
 export const HEX_COLS = 13;
 export const HEX_ROWS = 9;
@@ -282,7 +282,22 @@ function nameOf(state, u) {
   return `${o ? o.name : ""}${vn ? `(副${vn})` : ""}${TROOP_TYPES[u.type]?.name ?? u.type}`;
 }
 
-export function hexAttack(state, hb, u, target) {
+export const HEX_TACTICS = {
+  assault: { name: "強攻", desc: "正規攻擊。" },
+  charge: { name: "突擊", desc: "×1.3傷害、自損1.5%、反擊×1.2；平原/天氣加成。" },
+  fire: { name: "火攻", desc: "智力判定；林/平原加成、雨/水減效；成×1.6+士氣16。" },
+  stratagem: { name: "計略", desc: "智力較量；成×1.5+士氣14，敗×0.3。霧天加成。" },
+};
+
+export function hexTactic(state, hb, u) {
+  const o = u.officerId ? unitOfficer(state, u) : null;
+  const terr = hb.grid[u.r][u.c];
+  if (o && o.stats.int > 82 && chance(state, 0.5)) return terr === "forest" || terr === "plain" ? "fire" : "stratagem";
+  if (o && o.stats.war > 80 && terr === "plain" && chance(state, 0.4)) return "charge";
+  return "assault";
+}
+
+export function hexAttack(state, hb, u, target, tactic = "assault") {
   u.acted = true; u.moved = true;
   const city = state.cities[hb.battle.cityId];
   if (target.fort) {
@@ -305,14 +320,34 @@ export function hexAttack(state, hb, u, target) {
   if (u.hidden) { u.hidden = false; ambushMult = 1.3; hb.log.push(`${nameOf(state, u)}伏兵突襲！`); }
   const coop = coopBonus(hb, u, target);
   if (coop > 1) hb.log.push(`連攜攻擊×${coop.toFixed(2)}！`);
-  let dmg = round(u.troops * 0.09 * aLead * aMor * aTr * aType.attack * terrA / (dType.defense * terrD) * jitter(state) * policyFactor(hb, u.side, "deal") * policyFactor(hb, target.side, "take") * ambushMult * coop);
+  // tactic + weather (RTK8-style hex tactics)
+  const weather = hb.battle.weather ?? { fire: 1, charge: 1, stratagem: 1 };
+  const terr = hb.grid[target.r][target.c];
+  const aInt = aOff?.stats.int ?? 50, dInt = dOff?.stats.int ?? 50;
+  let tacticMult = 1, selfLoss = 0, counterMult = 1, extraMorale = 0;
+  if (tactic === "charge") {
+    tacticMult = 1.3 * (TERRAIN_EFFECTS[terr]?.charge ?? 1) * (weather.charge ?? 1) * traitMult(aOff, "charge");
+    selfLoss = 0.015; counterMult = 1.2;
+  } else if (tactic === "fire") {
+    const fireMult = (weather.fire ?? 1) * (terr === "forest" ? 1.4 : terr === "plain" ? 1.15 : terr === "river" ? 0.6 : 1);
+    const ok = chance(state, clamp(0.4 + aInt / 200, 0.15, 0.85) * traitMult(aOff, "stratagem")) && fireMult > 0.5;
+    if (ok) { tacticMult = 1.6 * fireMult; extraMorale = 16; hb.log.push(`火攻得手，${nameOf(state, target)}營寨火起！`); }
+    else { tacticMult = 0.25; hb.log.push(`火攻不順（${weather.name ?? "晴"}）。`); }
+  } else if (tactic === "stratagem") {
+    const ok = chance(state, clamp(0.45 + (aInt - dInt) / 150, 0.1, 0.9) * traitMult(aOff, "stratagem") * (weather.stratagem ?? 1));
+    if (ok) { tacticMult = 1.5; extraMorale = 14; hb.log.push(`${nameOf(state, u)}計略成功，敵軍混亂！`); }
+    else { tacticMult = 0.3; hb.log.push(`${nameOf(state, u)}計略為敵所識。`); }
+  }
+  if (tactic !== "assault") hb.log.push(`${nameOf(state, u)}用${HEX_TACTICS[tactic]?.name ?? "強攻"}。`);
+  let dmg = round(u.troops * 0.09 * aLead * aMor * aTr * aType.attack * terrA / (dType.defense * terrD) * jitter(state) * policyFactor(hb, u.side, "deal") * policyFactor(hb, target.side, "take") * ambushMult * coop * tacticMult);
   dmg = Math.max(1, dmg);
+  if (selfLoss) setTroops(u, round(u.troops * (1 - selfLoss)));
   target.troops = Math.max(0, target.troops - dmg);
-  target.morale = clamp(target.morale - round(dmg / Math.max(1, target.troops + dmg) * 30) - 3, 0, 100);
+  target.morale = clamp(target.morale - round(dmg / Math.max(1, target.troops + dmg) * 30) - 3 - extraMorale, 0, 100);
   hb.log.push(`${nameOf(state, u)}擊${nameOf(state, target)}，殺${dmg}。`);
   // counter-attack (melee, defender survives, not crossbow-vs-range)
   if (target.troops > 0 && hexDist(u.c, u.r, target.c, target.r) <= (RANGE[target.type] ?? 1)) {
-    let cd = round(target.troops * 0.06 * dLead * dMor * dTr * dType.attack * terrD / (aType.defense * terrA) * jitter(state) * policyFactor(hb, target.side, "deal") * policyFactor(hb, u.side, "take"));
+    let cd = round(target.troops * 0.06 * dLead * dMor * dTr * dType.attack * terrD / (aType.defense * terrA) * jitter(state) * policyFactor(hb, target.side, "deal") * policyFactor(hb, u.side, "take") * counterMult);
     cd = Math.max(1, cd);
     u.troops = Math.max(0, u.troops - cd);
     u.morale = clamp(u.morale - round(cd / Math.max(1, u.troops + cd) * 25) - 2, 0, 100);
@@ -423,7 +458,7 @@ export function hexAiPhase(state, hb, side) {
     const targets = hexAttackTargets(state, hb, u);
     if (targets.length) {
       const best = targets.sort((a, b) => (a.fort ? 1 : 0) - (b.fort ? 1 : 0) || (a.troops ?? 0) - (b.troops ?? 0))[0];
-      hexAttack(state, hb, u, best);
+      hexAttack(state, hb, u, best, best.fort ? "assault" : hexTactic(state, hb, u));
       continue;
     }
     // AI defenders may ambush in forest/mountain instead of advancing
