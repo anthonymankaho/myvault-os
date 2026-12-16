@@ -11,7 +11,7 @@
 // The map is an original antique-style base map on approximate real geography
 // (lon 100-125E / lat 22-43N projected to 920x700); state borders are approximate.
 
-export const GAME_VERSION = 1;
+export const GAME_VERSION = 2;
 
 export const STATES = {
   qin: { key: "qin", name: "秦", en: "Qin", color: "#d4a017", desc: "西陲強國，商鞅變法後國力日盛。" },
@@ -117,9 +117,12 @@ export const PERSONALITIES = {
   diplomatic: { name: "外交", en: "Diplomatic", aggression: 0.7, diplomacy: 1.3, develop: 1.0 },
 };
 
+// Court upgrade (v2): every historical officer gets +10 to all five stats,
+// capped at 100. Authored values below remain the pre-upgrade design estimates.
+const B = (v) => Math.min(100, v + 10);
 const O = (id, name, home, birth, death, stats, ambition, personality, traits, bio) => ({
   id, name, home, birth, death,
-  stats: { lead: stats[0], war: stats[1], int: stats[2], pol: stats[3], cha: stats[4] },
+  stats: { lead: B(stats[0]), war: B(stats[1]), int: B(stats[2]), pol: B(stats[3]), cha: B(stats[4]) },
   ambition, personality, traits, bio,
 });
 

@@ -106,3 +106,18 @@ test("events have valid provenance and effect vocabulary", () => {
     for (const ef of ev.effects ?? []) assert.ok(validEffects.includes(ef.t), `${ev.id} effect ${ef.t}`);
   }
 });
+
+test("GAME_VERSION is 2 (court upgrade)", async () => {
+  const { GAME_VERSION } = await import("../games/ws-data.mjs");
+  assert.equal(GAME_VERSION, 2);
+});
+
+test("all officer stats get +10 capped at 100", () => {
+  assert.equal(OFFICER_BY_ID.baiqi.stats.lead, 100);   // 98+10 capped
+  assert.equal(OFFICER_BY_ID.baiqi.stats.war, 98);     // 88+10
+  assert.equal(OFFICER_BY_ID.shangyang.stats.pol, 100); // 98+10 capped
+  assert.equal(OFFICER_BY_ID.confucius.stats.cha, 100); // 95+10 capped
+  assert.equal(OFFICER_BY_ID.lord_yuan_wey.stats.lead, 20); // 10+10
+  assert.equal(OFFICER_BY_ID.sunwu.stats.int, 100);    // 96+10 capped
+  assert.equal(OFFICER_BY_ID.ganlong.stats.lead, 40);  // 30+10
+});
