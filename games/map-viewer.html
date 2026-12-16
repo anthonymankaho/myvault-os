@@ -1,0 +1,168 @@
+<title>春秋戰國形勢圖</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Interactive strategic map of the 春秋戰國 Warring States game after the court upgrade: real-terrain base map with per-state territory spheres, affinity tiers, ranks and offices. Pick a scenario and a state to start a campaign, click cities to manage them, and use the diplomacy tab for relations and the Son-of-Heaven commands. Dark bronze strategy-table look, same engine as the live MyVault OS game.">
+<style>
+  /* Layout: one-screen app — control band on top, live game map filling the rest.
+     Single committed dark world, matching the game's bronze-and-ink table. */
+  :root {
+    color-scheme: dark;
+    --ink: #0e1412;
+    --panel: #18221e;
+    --line: #2c3a33;
+    --bronze: #c9a227;
+    --bronze2: #e6c65a;
+    --text: #e8e4d8;
+    --muted: #9aa79c;
+    --serif: "Noto Serif TC", "PMingLiU", "Songti TC", Georgia, serif;
+    --sans: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--ink);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    background: linear-gradient(180deg, #1a241f, #131b17);
+    border-bottom: 1px solid var(--line);
+    flex: 0 0 auto;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-block: 10px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  h1 {
+    font-family: var(--serif);
+    font-size: 19px;
+    letter-spacing: .1em;
+    color: var(--bronze2);
+    margin: 0;
+    white-space: nowrap;
+  }
+  h1 small { display: block; font-family: var(--sans); font-size: 10px; letter-spacing: .22em; color: var(--muted); }
+  .ctl { display: flex; align-items: center; gap: 6px; }
+  .ctl label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  select {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-family: inherit;
+    font-size: 13px;
+    max-width: 46vw;
+  }
+  select:focus-visible, button:focus-visible { outline: 2px solid var(--bronze2); outline-offset: 1px; }
+  button {
+    background: linear-gradient(180deg, #b8912a, #8a6d1c);
+    border: 1px solid #d4af37;
+    color: #1a1408;
+    font-weight: 700;
+    font-family: inherit;
+    font-size: 13px;
+    border-radius: 8px;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.12); }
+  .hint { color: var(--muted); font-size: 11px; line-height: 1.5; min-width: 0; }
+  .spacer { flex: 1; }
+  #frame-wrap { flex: 1 1 auto; min-height: 0; position: relative; }
+  iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--ink); }
+  #boot {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--muted); font-family: var(--serif); font-size: 15px; letter-spacing: .2em;
+    background: var(--ink); z-index: 2; pointer-events: none;
+  }
+  @media (max-width: 640px) {
+    h1 { font-size: 16px; }
+    .hint { display: none; }
+  }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&family=Noto+Sans+TC:wght@400;700&display=swap">
+<header>
+  <div class="bar">
+    <h1>春秋戰國形勢圖<small>WARRING STATES · TERRAIN &amp; SPHERES</small></h1>
+    <div class="ctl"><label for="sc">劇本</label><select id="sc"></select></div>
+    <div class="ctl"><label for="st">勢力</label><select id="st"></select></div>
+    <button id="go">開局 ▶</button>
+    <div class="spacer"></div>
+    <div class="hint">色圈＝各城勢力範圍・虛線＝疆界・點城市管理・外交頁見好感度與天子令</div>
+  </div>
+</header>
+<div id="frame-wrap">
+  <div id="boot">載入戰場 …</div>
+  <iframe id="f" src="./warring-states.html" title="春秋戰國遊戲"></iframe>
+</div>
+<script>
+  const SCENARIOS = [
+    { id: "boju", name: "前506 柏舉之戰（春秋）", states: ["wu", "chu", "yue", "jin", "qi", "qin", "yan", "lu", "song", "wey", "zheng", "chen", "cai", "zhou"] },
+    { id: "shangyang", name: "前350 商鞅變法", states: ["qin", "wei", "qi", "chu", "yan", "han", "zhao", "song", "zhongshan", "yue", "zhou", "lu", "wey"] },
+    { id: "hezong", name: "前318 合縱連橫", states: ["qin", "chu", "qi", "yan", "han", "zhao", "wei", "song", "zhongshan", "zhou", "lu", "wey"] },
+    { id: "poqi", name: "前284 樂毅破齊", states: ["qin", "zhao", "qi", "yan", "chu", "wei", "han", "zhou", "lu", "wey"] },
+    { id: "changping", name: "前260 長平之戰", states: ["qin", "zhao", "qi", "chu", "yan", "han", "wei", "zhou", "lu", "wey"] },
+    { id: "qinwang", name: "前238 秦王親政", states: ["qin", "zhao", "chu", "wei", "qi", "yan", "han", "wey"] },
+  ];
+  const NAMES = { qin: "秦", chu: "楚", qi: "齊", yan: "燕", zhao: "趙", wei: "魏", han: "韓", song: "宋", lu: "魯", wey: "衛", zhongshan: "中山", yue: "越", zhou: "周", jin: "晉", wu: "吳", zheng: "鄭", chen: "陳", cai: "蔡" };
+  const f = document.getElementById("f");
+  const sc = document.getElementById("sc");
+  const st = document.getElementById("st");
+  const boot = document.getElementById("boot");
+  let pending = null;
+
+  sc.innerHTML = SCENARIOS.map((s) => `<option value="${s.id}">${s.name}</option>`).join("");
+  sc.value = "changping";
+  function fillStates() {
+    const s = SCENARIOS.find((x) => x.id === sc.value);
+    st.innerHTML = s.states.map((k) => `<option value="${k}">${NAMES[k]}</option>`).join("");
+    st.value = s.states.includes("qin") ? "qin" : s.states[0];
+  }
+  fillStates();
+  sc.addEventListener("change", fillStates);
+
+  // Storage can be blocked in previews; give the game a memory shim so it still boots.
+  function ensureStorage(w) {
+    try { w.localStorage.setItem("__probe", "1"); w.localStorage.removeItem("__probe"); }
+    catch {
+      const m = new Map();
+      try {
+        Object.defineProperty(w, "localStorage", {
+          configurable: true,
+          value: { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) },
+        });
+      } catch {}
+    }
+  }
+
+  function start() {
+    const d = f.contentDocument;
+    if (!d || !d.querySelector("#start-game")) { setTimeout(start, 200); return; }
+    ensureStorage(f.contentWindow);
+    d.querySelector(`[data-scenario="${sc.value}"]`)?.click();
+    d.querySelector(`[data-state="${st.value}"]`)?.click();
+    d.querySelector("#start-game").click();
+    boot.hidden = true;
+  }
+  f.addEventListener("load", () => { boot.hidden = false; setTimeout(start, 250); });
+  document.getElementById("go").addEventListener("click", () => {
+    boot.hidden = false;
+    f.src = "./warring-states.html?r=" + Date.now();
+  });
+
+  // The game asks its host to go fullscreen; honour it on the iframe.
+  window.addEventListener("message", (e) => {
+    if (e.data?.type !== "myvault-warring-states" || e.data?.action !== "fullscreen") return;
+    if (e.data.active) f.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  });
+</script>
