@@ -13,7 +13,8 @@ import {
 import { DIPLOMACY_ACTIONS } from "./ws-diplomacy.mjs";
 import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
-import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion } from "./ws-hexbattle.mjs";
+import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats } from "./ws-hexbattle.mjs";
+import { commandCap, armyCap, RANK_CAP } from "./ws-court.mjs";
 import { checkBattleEvents } from "./ws-events.mjs";
 import { SaveManager, localStorageAdapter } from "./ws-save.mjs";
 import { formatNumber, yearLabel, MONTH_LABELS, SEASON_OF_MONTH, SEASON_LABELS, clamp } from "./ws-util.mjs";
@@ -714,13 +715,14 @@ function openMilitary(cityId, mode = "attack") {
     </div></div>
     <div class="field"><label>主帥 Commander</label><select id="mil-cmd">${officers.map((o) => `<option value="${o.id}" ${o.id === commander ? "selected" : ""}>${esc(o.name)}（統${o.stats.lead} 武${o.stats.war} 智${o.stats.int}）</option>`).join("")}</select></div>
     <div class="field"><label>目標 Target</label><select id="mil-target">${(kind === "attack" ? enemyTargets : ownTargets).map((n) => `<option value="${n.id}" ${n.id === target ? "selected" : ""}>${esc(n.name)}（${stateName(n.state)}・${fmt(n.troops)}兵・防${n.defense}）</option>`).join("") || '<option value="">無相鄰目標</option>'}</select></div>
-    <div class="field"><label>兵力 Troops（城內${fmt(c.troops)}，須留500守城）：<b id="mil-troops-val">${fmt(troops)}</b></label><input type="range" id="mil-troops" min="1000" max="${Math.max(1000, c.troops - 500)}" step="500" value="${troops}"></div>
+    <div class="field"><label>兵力 Troops（城內${fmt(c.troops)}，須留500守城；領兵上限${fmt(commandCap(s, commander))}）：<b id="mil-troops-val">${fmt(troops)}</b></label><input type="range" id="mil-troops" min="1000" max="${Math.max(1000, Math.min(c.troops - 500, commandCap(s, commander)))}" step="500" value="${Math.min(troops, commandCap(s, commander))}"></div>
+    <div class="hint">領兵上限：爵位 王20,000／公16,000／伯14,000／侯12,000；官位 相國10,000→郎中2,000；無爵無官5,000。全軍上限＝各將之和（可於出陣時加副將）。</div>
     <div class="field"><label>攜糧 Food（城內${fmt(c.food)}）：<b id="mil-food-val">${fmt(food)}</b></label><input type="range" id="mil-food" min="0" max="${c.food}" step="500" value="${Math.min(food, c.food)}"></div>
     <div class="hint">行軍一回合抵達。攻軍抵達後進入戰鬥；糧盡則士氣潰散減員。</div>
     <div id="mil-result"></div>`;
   const wire = (el) => {
     el.querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => { kind = b.dataset.kind; target = (kind === "attack" ? enemyTargets : ownTargets)[0]?.id ?? ""; refresh(); }));
-    el.querySelector("#mil-cmd").addEventListener("change", (e) => { commander = e.target.value; });
+    el.querySelector("#mil-cmd").addEventListener("change", (e) => { commander = e.target.value; troops = Math.min(troops, commandCap(ui.state, commander)); refresh(); });
     el.querySelector("#mil-target").addEventListener("change", (e) => { target = e.target.value; });
     el.querySelector("#mil-troops").addEventListener("input", (e) => { troops = +e.target.value; el.querySelector("#mil-troops-val").textContent = fmt(troops); });
     el.querySelector("#mil-food").addEventListener("input", (e) => { food = +e.target.value; el.querySelector("#mil-food-val").textContent = fmt(food); });
@@ -1007,7 +1009,9 @@ function openHelp() {
       <b style="color:var(--bronze2)">爵位</b>：周朝官爵 王+10／公+7／伯+5／侯+3，加成<b>只限君主</b>全能力。初始按史實（楚吳越自稱王、宋公、秦鄭伯、餘侯）。<br>
       <b style="color:var(--bronze2)">官階</b>：相國(令尹)／上將軍／上卿／亞卿／卿／五大夫／上大夫／中大夫／下大夫／郎中，全能力+10至+1。於武將頁任官（付金、有名額），君主不任官。AI 亦自動任官。<br>
       <b style="color:var(--bronze2)">天子令</b>：扮演周時可用——公敵（天下共討）、封爵（爵升一級+好感20）、收稅（徵貢諸侯）。各有冷卻。<br>
-      <b style="color:var(--bronze2)">領軍</b>：任何武將皆可為主帥（無統率門檻）。<br>
+      <b style="color:var(--bronze2)">領軍</b>：任何武將皆可為主帥（無統率門檻）。<b>領兵上限</b>：爵位 王20,000／公16,000／伯14,000／侯12,000；官位 相國10,000→郎中2,000；無爵無官5,000；全軍上限＝各將之和。<br>
+      <b style="color:var(--bronze2)">戰棋升級</b>：部隊以<b>武將為單位</b>（多餘武將任副將，副將能力¼计入、特技共享）；開戰前<b>軍議</b>佈陣＋方針（突擊/穩守/計略）；<b>單挑</b>為互動小遊戲（猛攻剋佯攻、佯攻剋固守、固守剋猛攻；HP歸零部隊潰滅）；林／山地可<b>埋伏</b>（首擊×1.3）；相鄰友軍夾擊觸發<b>連攜</b>（每鄰+15%，上限2）。<br>
+      <b style="color:var(--bronze2)">經濟</b>：人口／金／糧規模×10（兵力不變），徵兵上限＝人口×20%。<br>
       <b style="color:var(--bronze2)">計略</b>：流言／破壞／離間，智力較量。<br>
       <b style="color:var(--bronze2)">存檔</b>：3 手動存檔位＋自動存檔，可匯出／匯入 JSON。<br><br>
       <b style="color:var(--bronze2)">史料分級 Provenance</b>：<br>
@@ -1042,38 +1046,69 @@ function renderHexModal() {
   const playerSide = hb.playerSide;
   const el = document.createElement("div");
   el.className = "modal-backdrop";
+  // ---- Duel overlay (單挑) ----
+  if (hb.duel) {
+    const D = hb.duel;
+    const a = hb.units.find((u) => u.id === D.aId), d = hb.units.find((u) => u.id === D.dId);
+    const ao = a?.officerId ? s.officers[a.officerId] : null, doff = d?.officerId ? s.officers[d.officerId] : null;
+    const playerIsA = a?.side === playerSide;
+    const myHP = playerIsA ? D.aHP : D.dHP, foeHP = playerIsA ? D.dHP : D.aHP;
+    const myName = playerIsA ? ao?.name : doff?.name, foeName = playerIsA ? doff?.name : ao?.name;
+    el.innerHTML = `<div class="modal">
+      <div class="modal-head"><h3>單挑・${esc(myName ?? "")} 對 ${esc(foeName ?? "")} <span class="weather-tag">第${D.round}回合</span></h3></div>
+      <div class="modal-body">
+        <div class="kv"><span>${esc(myName ?? "")}（你）</span><span class="${myHP > 40 ? "loyal-hi" : "loyal-lo"}">HP ${Math.max(0, myHP)}</span></div>
+        <div class="kv"><span>${esc(foeName ?? "")}</span><span class="${foeHP > 40 ? "loyal-hi" : "loyal-lo"}">HP ${Math.max(0, foeHP)}</span></div>
+        <div class="hint" style="margin:10px 0">猛攻剋佯攻・佯攻剋固守・固守剋猛攻。勝勢重創、敗勢輕傷；HP歸零則部隊潰滅、主將負傷。三回合未分勝負以HP論。</div>
+        ${D.done ? `<div class="result-msg ${D.winner === (playerIsA ? "a" : "d") ? "ok" : D.winner === "draw" ? "" : "no"}">${D.winner === "draw" ? "不分勝負。" : D.winner === (playerIsA ? "a" : "d") ? "單挑獲勝！" : "單挑落敗…"}${D.ko ? "（對方部隊潰滅）" : ""}</div>
+          <div class="cmd-row"><button class="btn btn-primary" id="duel-done">繼續 ▶</button></div>`
+        : `<div class="cmd-row">${Object.entries(DUEL_STANCES).map(([k, v]) => `<button class="btn" data-stance="${k}" title="${v.desc}">${v.name}</button>`).join("")}</div>`}
+        <div class="battle-log">${D.log.slice(-12).map((l) => `<div>${esc(l)}</div>`).join("")}</div>
+      </div>
+    </div>`;
+    document.body.appendChild(el);
+    el.querySelectorAll("[data-stance]").forEach((btn) => btn.addEventListener("click", () => { duelRound(s, hb, btn.dataset.stance); beep(240, 0.12, "square"); renderHexModal(); }));
+    el.querySelector("#duel-done")?.addEventListener("click", () => { finishDuel(s, hb); renderHexModal(); });
+    return;
+  }
   const W = HEX_SIZE * Math.sqrt(3) * (HEX_COLS + 1) + 20, H = HEX_SIZE * 1.5 * (HEX_ROWS - 1) + HEX_SIZE * 2 + 20;
+  const zone = COUNCIL_ZONES[playerSide];
   let hexes = "";
   for (let r = 0; r < HEX_ROWS; r++) for (let c = 0; c < HEX_COLS; c++) {
     const { x, y } = hexPixel(c, r);
     const t = hb.grid[r][c];
     const reach = hb.reachable.some(([rc, rr]) => rc === c && rr === r);
+    const inZone = hb.phase === "council" && c >= zone.c0 && c <= zone.c1;
     const isFort = c === hb.fort.c && r === hb.fort.r;
-    hexes += `<polygon points="${hexPoints(x, y, HEX_SIZE * 0.96)}" fill="${HEX_FILL[t]}" stroke="${reach ? "#2dd4bf" : "#2c3a33"}" stroke-width="${reach ? 2 : 1}" ${reach ? 'stroke-dasharray="4,3"' : ""} data-hex="${c},${r}" class="hex-cell"/>`;
+    hexes += `<polygon points="${hexPoints(x, y, HEX_SIZE * 0.96)}" fill="${HEX_FILL[t]}" stroke="${reach || inZone ? "#2dd4bf" : "#2c3a33"}" stroke-width="${reach || inZone ? 2 : 1}" ${reach || inZone ? 'stroke-dasharray="4,3"' : ""} data-hex="${c},${r}" class="hex-cell"/>`;
     if (isFort) hexes += `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="15" fill="#e6c65a" pointer-events="none">⛫</text><text x="${x}" y="${y + 16}" text-anchor="middle" font-size="8" fill="#e6c65a" pointer-events="none">防${hb.fort.defense}</text>`;
   }
   let tokens = "";
   for (const u of hb.units) {
     if (u.troops <= 0) continue;
+    if (u.hidden && u.side !== playerSide) continue; // enemy ambush invisible
     const { x, y } = hexPixel(u.c, u.r);
     const color = u.side === "att" ? stateColor(b.attackerState) : stateColor(b.defenderState);
     const sel = hb.selected === u;
     const isTarget = hb.targets.some((t) => !t.fort && t.id === u.id);
-    const mine = u.side === playerSide && !u.acted && !hb.concluded;
-    tokens += `<g class="hex-unit" data-unit="${u.id}" style="cursor:${mine ? "pointer" : "default"}">
+    const mine = u.side === playerSide && !u.acted && !hb.concluded && hb.phase === "player";
+    const vn = (u.vices ?? []).length;
+    tokens += `<g class="hex-unit" data-unit="${u.id}" style="cursor:${mine || hb.phase === "council" && u.side === playerSide ? "pointer" : "default"}">
       ${sel ? `<circle cx="${x}" cy="${y}" r="16" fill="none" stroke="#e6c65a" stroke-width="2.5"/>` : ""}
       ${isTarget ? `<circle cx="${x}" cy="${y}" r="16" fill="none" stroke="#e05252" stroke-width="2.5" stroke-dasharray="3,2"/>` : ""}
+      ${u.hidden ? `<circle cx="${x}" cy="${y}" r="14" fill="none" stroke="#9aa79c" stroke-width="1.5" stroke-dasharray="2,2"/>` : ""}
       <circle cx="${x}" cy="${y}" r="12" fill="${color}" stroke="#0c1210" stroke-width="2" opacity="${u.acted ? 0.55 : 1}"/>
-      <text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" fill="#0c1210" font-weight="700" pointer-events="none">${TYPE_GLYPH[u.type] ?? "兵"}</text>
-      <text x="${x}" y="${y - 15}" text-anchor="middle" font-size="8.5" fill="${color}" pointer-events="none">${u.isCmd ? "★" : ""}${Math.round(u.troops / 1000)}k</text>
+      <text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" fill="#0c1210" font-weight="700" pointer-events="none">${u.hidden ? "伏" : TYPE_GLYPH[u.type] ?? "兵"}</text>
+      <text x="${x}" y="${y - 15}" text-anchor="middle" font-size="8.5" fill="${color}" pointer-events="none">${u.isCmd ? "★" : ""}${Math.round(u.troops / 1000)}k${vn ? `・副${vn}` : ""}</text>
       <text x="${x}" y="${y + 22}" text-anchor="middle" font-size="7.5" fill="#9aa79c" pointer-events="none">士${u.morale}</text>
+      <title>${esc(u.officerId ? s.officers[u.officerId]?.name ?? "" : "無名")}${vn ? "・副將:" + u.vices.map((id) => s.officers[id]?.name).join(",") : ""}・領兵上限${fmt(commandCap(s, u.officerId))}</title>
     </g>`;
   }
   const fortTarget = hb.targets.some((t) => t.fort);
   const att = hb.units.filter((u) => u.side === "att").reduce((a, u) => a + u.troops, 0);
   const def = hb.units.filter((u) => u.side === "def").reduce((a, u) => a + u.troops, 0);
   el.innerHTML = `<div class="modal wide">
-    <div class="modal-head"><h3>戰棋・${esc(city.name)} <span class="weather-tag">${b.weather.name}・第${hb.round}回合・${hb.concluded ? "戰畢" : "你的回合"}</span></h3></div>
+    <div class="modal-head"><h3>戰棋・${esc(city.name)} <span class="weather-tag">${b.weather.name}・第${hb.round}回合・${hb.concluded ? "戰畢" : hb.phase === "council" ? "軍議佈陣" : "你的回合"}</span></h3></div>
     <div class="modal-body">
       <div class="cmd-row" style="margin:0 0 8px">
         <span class="pill" style="color:${stateColor(b.attackerState)}">攻 ${fmt(att)}</span>
@@ -1084,7 +1119,10 @@ function renderHexModal() {
       </div>
       <svg viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" style="width:100%;background:#0c1210;border:1px solid var(--line);border-radius:10px">${hexes}${tokens}${fortTarget ? `<circle cx="${hexPixel(hb.fort.c, hb.fort.r).x}" cy="${hexPixel(hb.fort.c, hb.fort.r).y}" r="17" fill="none" stroke="#e05252" stroke-width="2.5" stroke-dasharray="3,2" data-hex="${hb.fort.c},${hb.fort.r}" class="hex-cell"/>` : ""}</svg>
       <div class="tactic-row">
-        ${hb.concluded ? `<button class="btn btn-primary" id="hex-done">繼續 ▶</button>` : `<button class="btn btn-primary" id="hex-end">結束回合 ▶</button><button class="btn btn-danger" id="hex-retreat">撤退</button><button class="btn" id="hex-auto">快速結算</button>`}
+        ${hb.concluded ? `<button class="btn btn-primary" id="hex-done">繼續 ▶</button>`
+        : hb.phase === "council" ? `${Object.entries(POLICIES).map(([k, v]) => `<button class="btn btn-sm ${hb.policy === k ? "sel" : ""}" data-policy="${k}" title="${v.desc}">${v.name}</button>`).join("")}<button class="btn btn-primary" id="hex-start">開戰 ▶</button><span class="hint">軍議：點己方棋子→點綠區格佈陣；選方針後開戰。</span>`
+        : `<button class="btn btn-primary" id="hex-end">結束回合 ▶</button><button class="btn btn-danger" id="hex-retreat">撤退</button><button class="btn" id="hex-auto">快速結算</button>
+          ${hb.selected && hb.selected.side === playerSide ? `<button class="btn btn-sm" id="hex-duel">單挑</button><button class="btn btn-sm" id="hex-hide">埋伏</button><span class="pill">領兵上限${fmt(commandCap(s, hb.selected.officerId))}</span>` : ""}`}
       </div>
       ${hb.concluded ? `<div class="result-msg ${hb.result === "attacker" ? (playerSide === "att" ? "ok" : "no") : (playerSide === "att" ? "no" : "ok")}">戰畢：${hb.result === "attacker" ? city.name + "陷落" : hb.result === "defender" ? "攻軍潰敗" : "攻軍撤退"}。</div>` : ""}
       <div class="battle-log" id="hex-log">${hb.log.slice(-40).map((l) => `<div>${esc(l)}</div>`).join("")}</div>
@@ -1099,6 +1137,10 @@ function renderHexModal() {
   el.querySelectorAll(".hex-unit").forEach((g) => g.addEventListener("click", () => {
     const u = hb.units.find((x) => x.id === g.dataset.unit);
     if (!u || hb.concluded) return;
+    if (hb.phase === "council") {
+      if (u.side === playerSide) { hb.selected = u; hb.reachable = []; hb.targets = []; renderHexModal(); }
+      return;
+    }
     if (u.side === playerSide && !u.acted) {
       hb.selected = u; hb.reachable = hexReachable(s, hb, u); hb.targets = hexAttackTargets(s, hb, u);
       renderHexModal(); return;
@@ -1108,9 +1150,27 @@ function renderHexModal() {
   el.querySelectorAll(".hex-cell").forEach((p) => p.addEventListener("click", () => {
     if (hb.concluded || !hb.selected) return;
     const [c, r] = p.dataset.hex.split(",").map(Number);
+    if (hb.phase === "council") {
+      const res = councilDeploy(s, hb, hb.selected, c, r);
+      if (!res.ok) toast(res.reason);
+      renderHexModal(); return;
+    }
     if (hb.targets.some((t) => t.fort && t.c === c && t.r === r)) { hexAttack(s, hb, hb.selected, { fort: true, c, r }); beep(160, 0.12, "sawtooth"); hb.selected = null; hb.reachable = []; hb.targets = []; after(); return; }
     if (hb.reachable.some(([rc, rr]) => rc === c && rr === r)) { hexMove(s, hb, hb.selected, c, r); hb.selected = null; hb.reachable = []; hb.targets = []; after(); }
   }));
+  el.querySelectorAll("[data-policy]").forEach((b) => b.addEventListener("click", () => { hb.policy = b.dataset.policy; renderHexModal(); }));
+  el.querySelector("#hex-start")?.addEventListener("click", () => { councilStart(s, hb, hb.policy ?? "assault"); renderHexModal(); });
+  el.querySelector("#hex-duel")?.addEventListener("click", () => {
+    const u = hb.selected;
+    const foe = hb.targets.find((t) => !t.fort && t.officerId);
+    if (!foe) { toast("須選相鄰敵方主將部隊。"); return; }
+    const res = startDuel(s, hb, u, foe);
+    if (res.ok) { hb.selected = null; hb.reachable = []; hb.targets = []; renderHexModal(); } else toast(res.reason);
+  });
+  el.querySelector("#hex-hide")?.addEventListener("click", () => {
+    const res = hexHide(s, hb, hb.selected);
+    if (res.ok) { hb.selected = null; hb.reachable = []; hb.targets = []; renderHexModal(); } else toast(res.reason);
+  });
   el.querySelector("#hex-end")?.addEventListener("click", () => { hexEndPlayerPhase(s, hb); after(); });
   el.querySelector("#hex-retreat")?.addEventListener("click", () => { hb.retreat = true; checkConclusion(s, hb); after(); });
   el.querySelector("#hex-auto")?.addEventListener("click", () => { const rb = autoResolveBattle(s, b.army); b.concluded = true; b.result = rb.result; b.finalized = true; ui.hex = null; renderBattleModal(); });
