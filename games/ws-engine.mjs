@@ -9,7 +9,7 @@ import { createBattle, autoResolveBattle, finalizeBattle } from "./ws-battle.mjs
 import { runAiTurn } from "./ws-ai.mjs";
 import { checkScriptedEvents, checkBattleEvents, rollRandomEvents, applyEventEffects } from "./ws-events.mjs";
 import { proposeDiplomacy, aiDiplomacy } from "./ws-diplomacy.mjs";
-import { INITIAL_RANKS, refreshStats, seedCourt, appointOffice, armyCap } from "./ws-court.mjs";
+import { INITIAL_RANKS, refreshStats, seedCourt, appointOffice, armyCap, proclaimEmperor } from "./ws-court.mjs";
 
 export const DIFFICULTIES = {
   easy: { name: "輕鬆", en: "Easy", aiResource: 0.85, aiAggression: 0.8, playerBonus: 1.15 },
@@ -795,6 +795,7 @@ function buildApi(state) {
     transferOfficer: (officerId, toCityId) => transferOfficer(state, officerId, toCityId),
     appointGovernor: (cityId, officerId) => appointGovernor(state, cityId, officerId),
     appointOffice: (officerId, officeKey) => appointOffice(state, officerId, officeKey),
+    proclaimEmperor: (key) => proclaimEmperor(state, key),
     moveArmy: (fromId, toId, troops, commanderId, officerIds, food) => moveArmy(state, fromId, toId, troops, commanderId, officerIds, food),
     attack: (fromId, targetId, troops, commanderId, officerIds, food) => attack(state, fromId, targetId, troops, commanderId, officerIds, food),
     stratagem: (cityId, officerId, type, targetCityId, targetOfficerId) => stratagem(state, cityId, officerId, type, targetCityId, targetOfficerId),

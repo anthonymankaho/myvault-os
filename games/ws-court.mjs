@@ -62,8 +62,8 @@ export function tierOf(affinity) {
 // rank (ruler-only) and office (holder-only) bonuses are recomputed, never
 // incremental, so dismissal restores exact base values even at the 100 cap.
 // ---------------------------------------------------------------------------
-import { clamp } from "./ws-util.mjs";
-import { log, citiesOf, officersOf } from "./ws-engine.mjs";
+import { clamp, chance } from "./ws-util.mjs";
+import { log, citiesOf, officersOf, stateTotals } from "./ws-engine.mjs";
 
 const capitalOf = (state, key) => citiesOf(state, key).find((c) => c.tier === "capital") ?? citiesOf(state, key)[0];
 
@@ -138,12 +138,14 @@ export const ZHOU_COMMANDS = {
 export function zhouCommand(state, cmd, targetKey) {
   const spec = ZHOU_COMMANDS[cmd];
   if (!spec) return { ok: false, reason: "未知天子令。" };
-  if (state.playerState !== "zhou") return { ok: false, reason: "天子令唯周王可用。" };
-  const zhou = state.states.zhou;
-  if (!zhou?.alive) return { ok: false, reason: "周室已亡。" };
+  const holderKey = state.playerState;
+  if (!isSonHolder(state, holderKey)) return { ok: false, reason: "天子令唯周室或稱帝之國可用。" };
+  const holder = state.states[holderKey];
+  if (!holder?.alive) return { ok: false, reason: "朝廷已亡。" };
   state.zhouCooldowns ??= {};
-  if ((state.zhouCooldowns[cmd] ?? 0) > state.turn) return { ok: false, reason: `${spec.name}冷卻中，第${state.zhouCooldowns[cmd]}回合後可用。` };
-  const zhouCap = capitalOf(state, "zhou");
+  const cdKey = `${holderKey}:${cmd}`;
+  if ((state.zhouCooldowns[cdKey] ?? 0) > state.turn) return { ok: false, reason: `${spec.name}冷卻中，第${state.zhouCooldowns[cdKey]}回合後可用。` };
+  const zhouCap = capitalOf(state, holderKey);
 
   if (cmd === "enfeoff") {
     const st = state.states[targetKey];
@@ -153,10 +155,10 @@ export function zhouCommand(state, cmd, targetKey) {
     const oldRuler = state.officers[st.ruler];
     st.rank = RANK_ORDER[idx + 1];
     refreshStats(state, oldRuler);
-    const r = st.relations.zhou;
+    const r = st.relations[holderKey];
     if (r) r.value = clamp(r.value + 20, -100, 100);
-    state.zhouCooldowns[cmd] = state.turn + spec.cooldown;
-    log(state, `天子冊封${st.name}為${RANKS[st.rank].name}，${st.name}感戴周室（好感+20）。`, "diplomacy");
+    state.zhouCooldowns[cdKey] = state.turn + spec.cooldown;
+    log(state, `天子冊封${st.name}為${RANKS[st.rank].name}，${st.name}感戴${holder.name}（好感+20）。`, "diplomacy");
     return { ok: true, text: `${st.name}晉爵${RANKS[st.rank].name}。` };
   }
 
@@ -171,7 +173,7 @@ export function zhouCommand(state, cmd, targetKey) {
         r.value = -75; r.war = true; r.alliance = false; r.nap = false; r.trade = false;
       }
     }
-    state.zhouCooldowns[cmd] = state.turn + spec.cooldown;
+    state.zhouCooldowns[cdKey] = state.turn + spec.cooldown;
     log(state, `天子詔曰：${st.name}不臣，天下共擊之！諸侯皆與${st.name}敵對開戰。`, "diplomacy");
     return { ok: true, text: `天下共討${st.name}。` };
   }
@@ -180,8 +182,8 @@ export function zhouCommand(state, cmd, targetKey) {
     if (!zhouCap) return { ok: false, reason: "周無城邑。" };
     let collected = 0, refusers = 0;
     for (const st of Object.values(state.states)) {
-      if (!st.alive || st.key === "zhou") continue;
-      const r = st.relations.zhou;
+      if (!st.alive || st.key === holderKey) continue;
+      const r = st.relations[holderKey];
       if (!r) continue;
       const aff = affinityOf(r);
       if (aff > 30) {
@@ -194,7 +196,7 @@ export function zhouCommand(state, cmd, targetKey) {
         refusers += 1;
       }
     }
-    state.zhouCooldowns[cmd] = state.turn + spec.cooldown;
+    state.zhouCooldowns[cdKey] = state.turn + spec.cooldown;
     log(state, `天子收稅於諸侯，得贡金${collected}；拒貢者${refusers}國（好感-5）。`, "diplomacy");
     return { ok: true, text: `得貢金${collected}，拒貢${refusers}國。` };
   }
@@ -225,4 +227,68 @@ export function commandCap(state, officerId) {
 
 export function armyCap(state, officerIds) {
   return officerIds.reduce((s, id) => s + commandCap(state, id), 0);
+}
+
+// ---------------------------------------------------------------------------
+// 稱帝 (Proclaim Emperor): a non-Zhou ruler at rank 王 may claim the Mandate.
+// The new emperor holds the same 天子令 as Zhou. Every other state answers:
+// 臣服 (vassalage + tribute) or 討伐 (stay with Zhou, affinity 0 + war).
+// Zhou itself always punishes. Affinity can be rebuilt afterwards by gifts,
+// enfeoffment, etc.
+// ---------------------------------------------------------------------------
+export function isSonHolder(state, key) {
+  return key === "zhou" || !!state.states[key]?.emperor;
+}
+
+function powerOf(state, key) {
+  const t = stateTotals(state, key);
+  return t.troops + t.gold * 0.5 + t.cities * 5000;
+}
+
+export function applyAllegiance(state, stKey, empKey, choice) {
+  const st = state.states[stKey], emp = state.states[empKey];
+  if (!st?.alive || !emp?.alive) return { ok: false, reason: "對象已亡。" };
+  const r = st.relations[empKey], rr = emp.relations[stKey];
+  if (choice === "submit") {
+    st.vassalOf = empKey;
+    if (r) { r.war = false; r.nap = true; r.alliance = false; r.value = clamp(r.value + 20, -100, 100); }
+    if (rr) { rr.war = false; rr.nap = true; }
+    log(state, `${st.name}臣服於${emp.name}，歲貢納賦。`, "diplomacy");
+  } else {
+    if (r) { r.value = -100; r.war = true; r.alliance = false; r.nap = false; r.trade = false; }
+    if (rr) { rr.value = -100; rr.war = true; rr.alliance = false; rr.nap = false; rr.trade = false; }
+    log(state, `${st.name}奉周室之詔討伐${emp.name}，兩國好感歸零、開戰！`, "diplomacy");
+  }
+  return { ok: true };
+}
+
+export function proclaimEmperor(state, key) {
+  const st = state.states[key];
+  if (!st?.alive) return { ok: false, reason: "國已亡。" };
+  if (key === "zhou") return { ok: false, reason: "周本天子，無須稱帝。" };
+  if (st.emperor) return { ok: false, reason: "已稱帝。" };
+  if ((st.rank ?? "hou") !== "wang") return { ok: false, reason: "爵須至王方可稱帝。" };
+  st.emperor = true;
+  log(state, `${st.name}君${state.officers[st.ruler]?.name ?? ""}稱帝！建元改制，詔行天下。`, "diplomacy");
+  state.pendingAllegiance = null;
+  const pEmp = powerOf(state, key);
+  for (const other of Object.values(state.states)) {
+    if (!other.alive || other.key === key) continue;
+    if (other.key === state.playerState) { state.pendingAllegiance = { emperor: key }; continue; }
+    if (other.key === "zhou") { applyAllegiance(state, other.key, key, "punish"); continue; }
+    const aff = affinityOf(other.relations[key]);
+    const pers = other.personality ?? "cautious";
+    const submit = aff > 50 || pEmp > 2.2 * powerOf(state, other.key) || ((pers === "cautious" || pers === "diplomatic") && chance(state, 0.35));
+    applyAllegiance(state, other.key, key, submit ? "submit" : "punish");
+  }
+  return { ok: true };
+}
+
+export function resolveAllegiance(state, choice) {
+  const p = state.pendingAllegiance;
+  if (!p) return { ok: false, reason: "無待決之臣服/討伐。" };
+  if (choice !== "submit" && choice !== "punish") return { ok: false, reason: "無效選擇。" };
+  const res = applyAllegiance(state, state.playerState, p.emperor, choice);
+  state.pendingAllegiance = null;
+  return res;
 }

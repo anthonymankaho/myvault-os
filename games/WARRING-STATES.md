@@ -73,6 +73,14 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - **Command capacity 領兵上限**: ruler by rank 王20,000/公16,000/伯14,000/侯12,000; office holders 相國10,000→郎中2,000; plain officers 5,000. Army total cap = sum of its officers' caps; attack/moveArmy clamp to it.
 - **Economy ×10**: population/gold/food reserves, income, costs, fees, tributes and troop recruitment prices all ×10; **troops unchanged**. Recruit cap remains population×20%.
 
+## 稱帝 Proclaim Emperor (2026-12-16)
+
+- A non-Zhou ruler at rank 王 may **稱帝** (irreversible, confirmation modal). The new emperor holds the same three 天子令 (公敵/封爵/收稅) with **per-holder cooldowns**; Zhou keeps its own.
+- Every other living state answers: **臣服** (vassalOf emperor, tribute via applyTribute, affinity +20, nap) or **討伐** (stay with Zhou: affinity 0 both directions + war). **Zhou always punishes.** AI chooses by affinity (>50 submits), power ratio (>2.2 submits), personality (cautious/diplomatic 35% submit); the **player state gets a 臣服/討伐 choice card** (`pendingAllegiance` → `resolveAllegiance`).
+- Punished affinity rebuilds normally via gifts/persuade/enfeoff (war clears above affinity 20).
+- AI kings with ≥5 cities may proclaim at 3%/turn (`proclaimEmperor` via api).
+- UI: 稱帝 card (rank 王, non-emperor, non-Zhou), allegiance card, 帝令/天子令 card, 帝 pill in relations list.
+
 ## Historical sources & provenance
 
 Every event and uncertain datum is tagged:

@@ -262,3 +262,70 @@ test("economy x10: capital reserves and recruit costs scaled", () => {
   assert.equal(s.cities.xianyang.gold, 60000); // override 6000 x10
   assert.ok(s.cities.xianyang.population >= 3000000);
 });
+
+// ---- 稱帝 (Proclaim Emperor) ----
+import { proclaimEmperor, resolveAllegiance, applyAllegiance, isSonHolder } from "../games/ws-court.mjs";
+
+test("proclaim gates: rank wang, not zhou, not already emperor", () => {
+  const s = mk("qin");
+  assert.equal(proclaimEmperor(s, "qin").ok, false); // qin rank bo
+  assert.equal(proclaimEmperor(s, "zhou").ok, false);
+  const s2 = mk("chu");
+  assert.ok(proclaimEmperor(s2, "chu").ok);
+  assert.equal(s2.states.chu.emperor, true);
+  assert.equal(proclaimEmperor(s2, "chu").ok, false);
+});
+
+test("proclaim reactions: zhou always punishes (affinity 0 both ways), others submit or punish", () => {
+  const s = mk("chu");
+  proclaimEmperor(s, "chu");
+  const zr = s.states.zhou.relations.chu, rz = s.states.chu.relations.zhou;
+  assert.equal(zr.value, -100); assert.equal(rz.value, -100);
+  assert.equal(zr.war, true); assert.equal(rz.war, true);
+  assert.equal(affinityOf(zr), 0);
+  for (const st of Object.values(s.states)) {
+    if (!st.alive || st.key === "chu" || st.key === "zhou") continue;
+    const submitted = st.vassalOf === "chu";
+    const punished = st.relations.chu.value === -100 && st.relations.chu.war;
+    assert.ok(submitted || punished, `${st.key} must choose`);
+  }
+});
+
+test("player state gets pending allegiance choice; resolve both ways", () => {
+  const s = mk("qin");
+  proclaimEmperor(s, "chu");
+  assert.ok(s.pendingAllegiance);
+  assert.equal(s.pendingAllegiance.emperor, "chu");
+  assert.ok(resolveAllegiance(s, "submit").ok);
+  assert.equal(s.states.qin.vassalOf, "chu");
+  assert.equal(s.pendingAllegiance, null);
+  const s2 = mk("qin");
+  proclaimEmperor(s2, "chu");
+  resolveAllegiance(s2, "punish");
+  assert.equal(s2.states.qin.relations.chu.value, -100);
+  assert.equal(s2.states.chu.relations.qin.value, -100);
+});
+
+test("emperor holds the same three commands; cooldowns per holder", () => {
+  const s = mk("chu");
+  proclaimEmperor(s, "chu");
+  assert.ok(isSonHolder(s, "chu"));
+  const relBefore = s.states.qin.relations.chu.value;
+  const res = zhouCommand(s, "enfeoff", "qin");
+  assert.ok(res.ok, res.reason);
+  assert.equal(s.states.qin.relations.chu.value, relBefore + 20);
+  assert.equal(zhouCommand(s, "enfeoff", "qin").ok, false); // cooldown
+  // zhou (AI here) keeps its own separate cooldown track
+  const s2 = mk("zhou");
+  assert.ok(zhouCommand(s2, "enfeoff", "qin").ok);
+});
+
+test("affinity rebuilds after punish via gifts", () => {
+  const s = mk("qin");
+  proclaimEmperor(s, "chu");
+  resolveAllegiance(s, "punish");
+  for (const c of citiesOf(s, "qin")) c.gold = 900000;
+  const envoy = officersOf(s, "qin").find((o) => !o.acted);
+  diplomacy(s, "gift", "qin", "chu", envoy.id, { amount: 20000 });
+  assert.ok(s.states.qin.relations.chu.value > -100);
+});

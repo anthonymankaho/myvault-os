@@ -14,7 +14,7 @@ import { DIPLOMACY_ACTIONS } from "./ws-diplomacy.mjs";
 import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
 import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats } from "./ws-hexbattle.mjs";
-import { commandCap, armyCap, RANK_CAP } from "./ws-court.mjs";
+import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder } from "./ws-court.mjs";
 import { checkBattleEvents } from "./ws-events.mjs";
 import { SaveManager, localStorageAdapter } from "./ws-save.mjs";
 import { formatNumber, yearLabel, MONTH_LABELS, SEASON_OF_MONTH, SEASON_LABELS, clamp } from "./ws-util.mjs";
@@ -569,15 +569,26 @@ function renderDiplomacyPanel(s) {
   const st = s.states[s.playerState];
   const others = Object.values(s.states).filter((x) => x.alive && x.key !== s.playerState);
   const myRank = RANKS[st.rank ?? "hou"];
-  const zhouCard = s.playerState === "zhou" && st.alive ? `
-    <div class="card"><h4 style="color:#fde68a">天子令 Son of Heaven</h4>
-      <div class="field"><label>對象（公敵／封爵用）</label><select id="zhou-target">${others.map((o) => `<option value="${o.key}">${stateName(o.key)}（${RANKS[o.rank ?? "hou"].name}・好感${affinityOf(o.relations.zhou)}）</option>`).join("")}</select></div>
+  const holder = isSonHolder(s, s.playerState);
+  const zhouCard = holder && st.alive ? `
+    <div class="card"><h4 style="color:#fde68a">${s.playerState === "zhou" ? "天子令" : "帝令"} Son of Heaven</h4>
+      <div class="field"><label>對象（公敵／封爵用）</label><select id="zhou-target">${others.map((o) => `<option value="${o.key}">${stateName(o.key)}（${o.emperor ? "帝" : RANKS[o.rank ?? "hou"].name}・好感${affinityOf(o.relations[s.playerState])}）</option>`).join("")}</select></div>
       <div class="cmd-row">${Object.entries(ZHOU_COMMANDS).map(([k, d]) => {
-        const cd = s.zhouCooldowns?.[k] ?? 0;
+        const cd = s.zhouCooldowns?.[`${s.playerState}:${k}`] ?? 0;
         const ready = cd <= s.turn;
         return `<button class="btn btn-sm ${ready ? "" : "btn-ghost"}" data-zhou="${k}" ${ready ? "" : "disabled"} title="${d.desc}">${d.name}${ready ? "" : `（第${cd}回合）`}</button>`;
       }).join("")}</div>
-      <div class="hint" style="margin-top:8px">公敵：天下共討之（冷卻12回合）。封爵：爵升一級、其對周好感+20（冷卻6）。收稅：好感>30者納國都金10%，拒者好感-5（冷卻12）。</div>
+      <div class="hint" style="margin-top:8px">公敵：天下共討之（冷卻12回合）。封爵：爵升一級、其對本朝好感+20（冷卻6）。收稅：好感>30者納國都金10%，拒者好感-5（冷卻12）。</div>
+    </div>` : "";
+  const proclaimCard = !holder && st.rank === "wang" && s.playerState !== "zhou" && st.alive ? `
+    <div class="card"><h4 style="color:#e05252">稱帝 Proclaim Emperor</h4>
+      <div class="hint">爵已至王，可稱帝建元：獲天子令（公敵／封爵／收稅）。然天下諸侯將擇臣服或奉周室討伐——討伐者與本國好感歸零、開戰（可再送禮、賜爵修好）。周室必討。</div>
+      <div class="cmd-row"><button class="btn btn-sm btn-danger" data-proclaim="1">稱帝 ▶</button></div>
+    </div>` : "";
+  const allegCard = s.pendingAllegiance ? `
+    <div class="card" style="border-color:#e05252"><h4 style="color:#e05252">天下有變：${stateName(s.pendingAllegiance.emperor)}稱帝！</h4>
+      <div class="hint">臣服：納歲貢、得庇護（好感+20）。討伐：奉周室之詔，與之好感歸零、開戰。</div>
+      <div class="cmd-row"><button class="btn btn-sm" data-alleg="submit">臣服</button><button class="btn btn-sm btn-danger" data-alleg="punish">討伐</button></div>
     </div>` : "";
   return `<div class="card"><h4>外交 Relations <span class="pill" style="color:#fde68a;border-color:#fde68a66">本國爵位：${myRank.name}（君主全能力+${myRank.bonus}）</span></h4>
     ${others.map((o) => {
@@ -585,11 +596,11 @@ function renderDiplomacyPanel(s) {
       const aff = affinityOf(r);
       const tier = tierOf(aff);
       const tags = [r.alliance ? "盟約" : "", r.nap ? "互不侵犯" : "", r.trade ? "通商" : "", r.war ? "戰爭" : "", o.vassalOf === s.playerState ? "臣服" : ""].filter(Boolean).join("・");
-      return `<div class="kv"><span style="color:${stateColor(o.key)}">${stateName(o.key)} <span class="pill" style="color:${tier.color};border-color:${tier.color}66">${tier.name}</span> <span class="hint">${tags} ${RANKS[o.rank ?? "hou"].name}</span></span><span style="color:${tier.color}">好感 ${aff}</span></div>`;
+      return `<div class="kv"><span style="color:${stateColor(o.key)}">${stateName(o.key)} <span class="pill" style="color:${tier.color};border-color:${tier.color}66">${tier.name}</span> <span class="hint">${tags} ${o.emperor ? "帝" : RANKS[o.rank ?? "hou"].name}</span></span><span style="color:${tier.color}">好感 ${aff}</span></div>`;
     }).join("")}
     <div class="cmd-row" style="margin-top:12px"><button class="btn btn-sm" data-dip="open">遣使外交</button></div>
     <div class="hint" style="margin-top:8px">好感度分級：同盟>80・普通>50・險惡>30・敵對>10・≤10戰爭。締盟須好感>80；合縱可聯合諸侯共抗強敵。結果受國力、軍力、好感、武將能力、性格影響。</div>
-  </div>${zhouCard}`;
+  </div>${allegCard}${proclaimCard}${zhouCard}`;
 }
 
 function renderIntelPanel(s) {
@@ -627,6 +638,23 @@ function wirePanel() {
   app.querySelectorAll("[data-attackfrom]").forEach((b) => b.addEventListener("click", () => openMilitary(b.dataset.attackfrom, "attack")));
   app.querySelectorAll("[data-intelfrom]").forEach((b) => b.addEventListener("click", () => openIntel(b.dataset.intelfrom)));
   app.querySelector("[data-dip='open']")?.addEventListener("click", () => openDiplomacy());
+  app.querySelector("[data-proclaim]")?.addEventListener("click", () => {
+    openModal("稱帝 Proclaim Emperor", `<div class="hint" style="line-height:2">稱帝後獲天子令（公敵／封爵／收稅）。<br>諸侯將選擇：<b>臣服</b>（納歲貢、好感+20）或<b>奉周室討伐</b>（與本國好感歸零、開戰）。周室必討。<br>開戰後仍可送禮、賜爵修好。此舉不可逆。</div>`,
+      `<button class="btn" id="modal-cancel">取消</button><button class="btn btn-danger" id="proclaim-go">稱帝 ▶</button>`);
+    ui.modal.wire = (el) => {
+      el.querySelector("#modal-cancel").addEventListener("click", closeModal);
+      el.querySelector("#proclaim-go").addEventListener("click", () => {
+        const res = proclaimEmperor(ui.state, ui.state.playerState);
+        closeModal();
+        if (res.ok) { toast("已稱帝！詔行天下。"); saves.autosave(ui.state); render(); } else toast(res.reason);
+      });
+    };
+    renderModal();
+  });
+  app.querySelectorAll("[data-alleg]").forEach((b) => b.addEventListener("click", () => {
+    const res = resolveAllegiance(ui.state, b.dataset.alleg);
+    if (res.ok) { toast(b.dataset.alleg === "submit" ? "已臣服納貢。" : "奉詔討伐！"); saves.autosave(ui.state); render(); } else toast(res.reason);
+  }));
   app.querySelectorAll("[data-zhou]").forEach((b) => b.addEventListener("click", () => {
     const cmd = b.dataset.zhou;
     const target = app.querySelector("#zhou-target")?.value ?? null;
@@ -1009,6 +1037,7 @@ function openHelp() {
       <b style="color:var(--bronze2)">爵位</b>：周朝官爵 王+10／公+7／伯+5／侯+3，加成<b>只限君主</b>全能力。初始按史實（楚吳越自稱王、宋公、秦鄭伯、餘侯）。<br>
       <b style="color:var(--bronze2)">官階</b>：相國(令尹)／上將軍／上卿／亞卿／卿／五大夫／上大夫／中大夫／下大夫／郎中，全能力+10至+1。於武將頁任官（付金、有名額），君主不任官。AI 亦自動任官。<br>
       <b style="color:var(--bronze2)">天子令</b>：扮演周時可用——公敵（天下共討）、封爵（爵升一級+好感20）、收稅（徵貢諸侯）。各有冷卻。<br>
+      <b style="color:var(--bronze2)">稱帝</b>：非周君主爵至王可稱帝，獲同三天子令；諸侯擇臣服（歲貢+好感20）或奉周室討伐（好感歸零開戰，周室必討）；玩家勢力有臣服/討伐選擇卡；戰後可送禮賜爵修好。AI 強王亦可能稱帝。<br>
       <b style="color:var(--bronze2)">領軍</b>：任何武將皆可為主帥（無統率門檻）。<b>領兵上限</b>：爵位 王20,000／公16,000／伯14,000／侯12,000；官位 相國10,000→郎中2,000；無爵無官5,000；全軍上限＝各將之和。<br>
       <b style="color:var(--bronze2)">戰棋升級</b>：部隊以<b>武將為單位</b>（多餘武將任副將，副將能力¼计入、特技共享）；開戰前<b>軍議</b>佈陣＋方針（突擊/穩守/計略）；<b>單挑</b>為互動小遊戲（猛攻剋佯攻、佯攻剋固守、固守剋猛攻；HP歸零部隊潰滅）；林／山地可<b>埋伏</b>（首擊×1.3）；相鄰友軍夾擊觸發<b>連攜</b>（每鄰+15%，上限2）。<br>
       <b style="color:var(--bronze2)">經濟</b>：人口／金／糧規模×10（兵力不變），徵兵上限＝人口×20%。<br>

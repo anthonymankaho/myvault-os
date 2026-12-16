@@ -143,6 +143,12 @@ export function runAiTurn(state, key, api) {
   const t = totals(state, key);
   ctx.troopShort = t.troops < t.cities * 18000;
 
+  // 0a) a strong king may claim the Mandate (稱帝)
+  if (st.rank === "wang" && !st.emperor && key !== "zhou" && citiesOf(state, key).length >= 5 && chance(state, 0.03)) {
+    const res = api.proclaimEmperor?.(key);
+    if (res?.ok) actions.push(`${st.name}稱帝！天下震動`);
+  }
+
   // 0) court: fill highest free offices with the best officers (max 3/turn)
   const cap = citiesOf(state, key).find((c) => c.tier === "capital") ?? citiesOf(state, key)[0];
   if (cap && api.appointOffice) {
