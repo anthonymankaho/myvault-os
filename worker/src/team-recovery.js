@@ -9,7 +9,7 @@
 // GMAIL_REFRESH_TOKEN — the refresh token must carry the gmail.send scope
 // (the older draft automation deliberately used gmail.compose only).
 
-const TEAM_PLAYERS = {
+export const TEAM_PLAYERS = {
   alex: {
     username: "Alex",
     email: "alex@meyer-msc.com",
@@ -42,22 +42,22 @@ const TEAM_PLAYERS = {
   }
 };
 
-const SYSTEM_LABELS = { gpl: "GPL", eic: "EIC", mpl: "MPL", ideal: "IDEAL", mcl: "MCL" };
-const FROM_ADDRESS = "anthonym@meyer-msc.com";
+export const SYSTEM_LABELS = { gpl: "GPL", eic: "EIC", mpl: "MPL", ideal: "IDEAL", mcl: "MCL" };
+export const FROM_ADDRESS = "anthonym@meyer-msc.com";
 
 function maskEmail(email) {
   const [local, domain] = String(email).split("@");
   return (local ? local[0] : "?") + "***@" + (domain || "");
 }
 
-function base64url(text) {
+export function base64url(text) {
   const bytes = new TextEncoder().encode(text);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-async function gmailAccessToken(env) {
+export async function gmailAccessToken(env) {
   const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
