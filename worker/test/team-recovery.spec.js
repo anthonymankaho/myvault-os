@@ -100,6 +100,31 @@ describe("team-password-recovery", () => {
     expect(response.status).toBe(200);
   });
 
+  it("allows Fiona on EIC but not on MPL or GPL", async () => {
+    const calls = stubFetch();
+    const ok = await worker.fetch(makeRequest({ system: "eic", username: "Fiona" }), makeEnv());
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).maskedEmail).toBe("f***@meyer-msc.com");
+    const raw = decodeBase64url(calls.send[0].raw);
+    expect(raw).toContain("To: fiona@meyer-msc.com");
+    for (const system of ["mpl", "gpl"]) {
+      const denied = await worker.fetch(makeRequest({ system, username: "Fiona" }), makeEnv());
+      expect(denied.status).toBe(400);
+    }
+    expect(calls.send).toHaveLength(1);
+  });
+
+  it("allows Joe on all five systems", async () => {
+    const calls = stubFetch();
+    for (const system of ["mcl", "ideal", "mpl", "eic", "gpl"]) {
+      const env = makeEnv(); // fresh cooldown per system
+      const res = await worker.fetch(makeRequest({ system, username: "Joe" }), env);
+      expect(res.status).toBe(200);
+    }
+    expect(calls.send).toHaveLength(5);
+    expect(decodeBase64url(calls.send[4].raw)).toContain("To: joelam@meyer-mhk.com");
+  });
+
   it("gives one generic error for unknown usernames", async () => {
     const calls = stubFetch();
     const response = await worker.fetch(makeRequest({ system: "eic", username: "Mallory" }), makeEnv());

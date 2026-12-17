@@ -27,6 +27,18 @@ const TEAM_PLAYERS = {
     email: "adaw@meyer-mhk.com",
     password: "Ada",
     systems: ["mcl", "ideal", "mpl", "eic", "gpl"]
+  },
+  fiona: {
+    username: "Fiona",
+    email: "fiona@meyer-msc.com",
+    password: "Fiona",
+    systems: ["mcl", "ideal", "eic"]
+  },
+  joe: {
+    username: "Joe",
+    email: "joelam@meyer-mhk.com",
+    password: "Joe",
+    systems: ["mcl", "ideal", "mpl", "eic", "gpl"]
   }
 };
 
