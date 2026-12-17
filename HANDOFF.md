@@ -77,9 +77,9 @@ Read this with README → **SOP · Vault sync / 金庫同步** and the 2026-12-1
 - If GitHub moved while local edits are still dirty, the page does not upload. Choose **Reload from GitHub / 從 GitHub 重新載入** or **Overwrite GitHub / 覆寫 GitHub**. Boot with `myvault_pending_changes=1` and a newer remote SHA shows the same banner.
 - The browser stores the loaded blob SHA in `localStorage` key `myvault_remote_sha`. `/load` and `/save` return `sha`. Save sends `expectedSha`. Mismatch without `force: true` is HTTP 409 and does not PUT.
 - MOMO MCP and other writers commit `myvault-data` `vault.json` on `main`. Leave the MyVault tab clean so the next refresh updates Monthly Task counts.
-- Pages follows `main`. Worker SHA checks go live only after `npm run deploy` from `worker/`.
+- Pages follows `main`. Worker `myvault-api` version `d0f3f955-2815-484b-bb42-e07a8ec5a9c2` is deployed, so `/load` and `/save` return `sha` and a stale `expectedSha` receives `409`. Later Worker edits still need `npm run deploy` from `worker/`.
 
-已登入的修改約在 1.8 秒後自動儲存，**Save changes** 會立即送出。乾淨分頁會在開啟、回到前景、變為可見，以及可見時約每 60 秒拉取 `vault.json`。SHA 相同則不重繪。GitHub 較新而本機仍有修改時不會上傳，改由橫幅選擇重新載入或覆寫。前端隨 `main` 上 Pages；SHA 檢查要在 `worker/` 執行 `npm run deploy` 後才在線上生效。
+已登入的修改約在 1.8 秒後自動儲存，**Save changes** 會立即送出。乾淨分頁會在開啟、回到前景、變為可見，以及可見時約每 60 秒拉取 `vault.json`。SHA 相同則不重繪。GitHub 較新而本機仍有修改時不會上傳，改由橫幅選擇重新載入或覆寫。前端隨 `main` 上 Pages。Worker `myvault-api` 版本 `d0f3f955-2815-484b-bb42-e07a8ec5a9c2` 已部署。之後的 Worker 改動仍要在 `worker/` 執行 `npm run deploy`。
 
 ## 8. Key URLs (verified live)
 - MyVault OS: https://anthonymankaho.github.io/myvault-os/

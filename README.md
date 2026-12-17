@@ -275,7 +275,7 @@ Do this while signed in with GitHub. The vault file is `vault.json` on `main` in
 - Signed-in clean tabs pull `vault.json` on focus, visibility, and a 60-second visible-tab interval. A matching blob SHA does not re-render.
 - Signed-in edits auto-save about 1.8 seconds after the last change. **Save changes** still saves immediately.
 - `/load` and `/save` return the GitHub blob `sha`. A save that sends `expectedSha` gets `409 conflict` when `main` has a newer file, unless the user chooses **Overwrite GitHub**.
-- Verified locally: `node --test test/app.test.cjs test/momo.test.mjs test/qwen.test.mjs` (66/66) and `npm test -- --run` in `worker` (118/118). Frontend goes live with the GitHub Pages push of this commit. Deploy the Worker from `worker/` before relying on the SHA check in production.
+- Verified locally: `node --test test/app.test.cjs test/momo.test.mjs test/qwen.test.mjs` (66/66) and `npm test -- --run` in `worker` (118/118). Frontend ships on GitHub Pages from `main`. Worker `myvault-api` version `d0f3f955-2815-484b-bb42-e07a8ec5a9c2` is deployed at https://myvault-api.anthonym-354.workers.dev.
 
 ### Monthly recurring auto-generation
 
