@@ -125,6 +125,25 @@ describe("team-password-recovery", () => {
     expect(decodeBase64url(calls.send[4].raw)).toContain("To: joelam@meyer-mhk.com");
   });
 
+  it("allows kevin on GPL/EIC with password Kevin, Chloe and Kaite on EIC only", async () => {
+    const calls = stubFetch();
+    const kg = await worker.fetch(makeRequest({ system: "gpl", username: "kevin" }), makeEnv());
+    expect(kg.status).toBe(200);
+    expect(decodeBase64url(calls.send[0].raw)).toContain("Your GPL System login password is: Kevin");
+    const ke = await worker.fetch(makeRequest({ system: "eic", username: "Kevin" }), makeEnv());
+    expect(ke.status).toBe(200);
+    for (const [u, sys] of [["kevin", "mpl"], ["Chloe", "gpl"], ["Kaite", "ideal"]]) {
+      const denied = await worker.fetch(makeRequest({ system: sys, username: u }), makeEnv());
+      expect(denied.status).toBe(400);
+    }
+    const ch = await worker.fetch(makeRequest({ system: "eic", username: "Chloe" }), makeEnv());
+    expect(ch.status).toBe(200);
+    expect((await ch.json()).maskedEmail).toBe("c***@meyer-msc.com");
+    const ka = await worker.fetch(makeRequest({ system: "eic", username: "Kaite" }), makeEnv());
+    expect(ka.status).toBe(200);
+    expect(decodeBase64url(calls.send[calls.send.length - 1].raw)).toContain("To: katiel@meyer-msc.com");
+  });
+
   it("gives one generic error for unknown usernames", async () => {
     const calls = stubFetch();
     const response = await worker.fetch(makeRequest({ system: "eic", username: "Mallory" }), makeEnv());

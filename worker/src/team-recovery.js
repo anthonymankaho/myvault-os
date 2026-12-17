@@ -39,6 +39,24 @@ export const TEAM_PLAYERS = {
     email: "joelam@meyer-mhk.com",
     password: "Joe",
     systems: ["mcl", "ideal", "mpl", "eic", "gpl"]
+  },
+  kevin: {
+    username: "kevin",
+    email: "kevinl@meyer-msc.com",
+    password: "Kevin",
+    systems: ["gpl", "eic"]
+  },
+  chloe: {
+    username: "Chloe",
+    email: "chloet@meyer-msc.com",
+    password: "Chloe",
+    systems: ["eic"]
+  },
+  kaite: {
+    username: "Kaite",
+    email: "katiel@meyer-msc.com",
+    password: "Kaite",
+    systems: ["eic"]
   }
 };
 
