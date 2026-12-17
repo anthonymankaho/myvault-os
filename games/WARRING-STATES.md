@@ -119,7 +119,8 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - Non-ruler career: served state runs on AI (AI never spends your action); ruler issues ≤2 tasks/turn (develop/recruit/attack/defend/diplomacy) with baselines, 6-turn deadlines, merit rewards; completion → merit+trust+6, expiry → trust−8; merit also from your develops and battle outcomes.
 - `promoteByMerit`: merit thresholds [0,100,250,450,700,1000,1400,1900,2500,3200] → highest free office slot ≤ earned grade, granted by the lord (no fee).
 - Attribution: non-ruler player acts only as themselves (one action/turn); ruler play unchanged (multi-officer commands, tax).
-- 仕官 tab: career card (merit/trust/loyalty/office/next grade) + task list with live progress. Career end (death/capture) → defeat outcome. C2–C5 follow (agency, personal war/prisoner, lord relationship/goals, balance).
+- 仕官 tab: career card (merit/trust/loyalty/office/next grade) + task list with live progress. Career end (death/capture) → defeat outcome. C2b–C5 follow (agency, personal war/prisoner, lord relationship/goals, balance).
+- C2a (2026-12-17): 仕官 → 拒令 → 確認拒令。信任最多扣 4，不耗行動，日後可能再收到相同任務。Decline an unfinished order for up to 4 trust, without spending an action or earning merit. See [upgrade plan](UPGRADE_PLAN.md).
 
 ## Historical sources & provenance
 

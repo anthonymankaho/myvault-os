@@ -356,6 +356,26 @@ export function taskProgress(state, t) {
   return clamp((state.states[state.playerState]?.relations[t.to]?.value ?? 0) - t.baseline, 0, 15) / 15;
 }
 
+export const DECLINE_COST = 4;
+
+export function canDeclineTask(state, task) {
+  const po = state.officers[state.playerOfficerId];
+  return !state.outcome && po?.status === "active" && po.state === state.playerState &&
+    state.states[po.state]?.ruler !== po.id && task?.status === "active" &&
+    state.turn <= task.deadline && taskProgress(state, task) < 1;
+}
+
+export function declineTask(state, id) {
+  const task = state.tasks?.find((t) => t.id === id);
+  if (!canDeclineTask(state, task)) return false;
+  const po = state.officers[state.playerOfficerId];
+  const cost = Math.min(po.trust, DECLINE_COST);
+  po.trust -= cost;
+  state.tasks.splice(state.tasks.indexOf(task), 1);
+  log(state, `拒令：${taskDesc(state, task)}。信任-${cost}。`, "personnel");
+  return true;
+}
+
 export function resolveTasks(state) {
   const po = state.officers[state.playerOfficerId];
   if (!po) return;

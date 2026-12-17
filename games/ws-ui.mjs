@@ -14,7 +14,7 @@ import { DIPLOMACY_ACTIONS, DEBATE_CARDS, debateRound } from "./ws-diplomacy.mjs
 import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
 import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS, hexTacticOptions } from "./ws-hexbattle.mjs";
-import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder, taskDesc, taskProgress, MERIT_GRADES } from "./ws-court.mjs";
+import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder, taskDesc, taskProgress, canDeclineTask, declineTask, DECLINE_COST, MERIT_GRADES } from "./ws-court.mjs";
 import { checkBattleEvents } from "./ws-events.mjs";
 import { SaveManager, localStorageAdapter } from "./ws-save.mjs";
 import { formatNumber, yearLabel, MONTH_LABELS, SEASON_OF_MONTH, SEASON_LABELS, clamp } from "./ws-util.mjs";
@@ -218,6 +218,18 @@ function wireTopbar() {
   app.querySelector("#tb-fullscreen").addEventListener("click", () => postFullscreen(!ui.fullscreen));
   app.querySelector("#tb-title").addEventListener("click", () => { saves.autosave(ui.state); ui.screen = "title"; render(); });
   app.querySelector("#tb-endturn").addEventListener("click", doEndTurn);
+  app.querySelectorAll("[data-decline]").forEach((b) => b.addEventListener("click", () => {
+    const s = ui.state;
+    const task = s.tasks.find((t) => t.id === b.dataset.decline);
+    if (!canDeclineTask(s, task)) return;
+    const trust = s.officers[s.playerOfficerId].trust;
+    openModal("拒絕主公任務？", `<p>${esc(taskDesc(s, task))}</p><p>信任 ${trust} → ${Math.max(0, trust - DECLINE_COST)}。不獲功績，不消耗行動。主公日後可能再次下令。</p>`,
+      '<button class="btn" id="modal-cancel">取消</button><button class="btn" id="confirm-decline">確認拒令</button>');
+    document.querySelector("#confirm-decline").addEventListener("click", () => {
+      closeModal();
+      if (declineTask(s, task.id)) render();
+    });
+  }));
 }
 
 function wireTabs() {
@@ -522,7 +534,7 @@ function renderCareerPanel(s) {
     <div class="hint" style="margin-top:8px">${isLord ? "你即主公：無須受令，逕行國政。" : `主公：${esc(s.officers[s.states[po.state]?.ruler]?.name ?? "")}。完成任務立功；功績至${next ? next[1] : "—"}可拜${next ? OFFICE_BY_KEY[next[0]].name : "極品"}。信任過低恐遭罷誅（C4）。`}</div>
   </div>
   <div class="card"><h4>主公任務 Tasks（${(s.tasks ?? []).length}）</h4>
-    ${(s.tasks ?? []).length ? (s.tasks ?? []).map((t) => `<div class="kv"><span>${esc(taskDesc(s, t))}</span><span>功${t.merit}・限第${t.deadline}回合</span></div><div class="bar" style="height:6px;margin:4px 0 8px"><i style="width:${Math.round(taskProgress(s, t) * 100)}%;background:#2dd4bf"></i></div>`).join("") : `<div class="hint">${isLord ? "君主無任務。" : "本回合無新令。"}</div>`}
+    ${(s.tasks ?? []).length ? (s.tasks ?? []).map((t) => `<div class="kv"><span>${esc(taskDesc(s, t))}</span><span>功${t.merit}・限第${t.deadline}回合</span></div>${canDeclineTask(s, t) ? `<button class="btn btn-sm" data-decline="${esc(t.id)}">拒令（信任 −${Math.min(po.trust, DECLINE_COST)}）</button>` : ""}<div class="bar" style="height:6px;margin:4px 0 8px"><i style="width:${Math.round(taskProgress(s, t) * 100)}%;background:#2dd4bf"></i></div>`).join("") : `<div class="hint">${isLord ? "君主無任務。" : "本回合無新令。"}</div>`}
     <div class="hint">任務以你的行動完成（內政/徵兵/出陣/外交）；逾限信任-8。每回合你可行動一次。</div>
   </div>`;
 }

@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createGame, endTurn, startPlayerPhase, develop, officersOf, citiesOf } from "../games/ws-engine.mjs";
 import { GAME_VERSION } from "../games/ws-data.mjs";
-import { issueTasks, resolveTasks, promoteByMerit } from "../games/ws-court.mjs";
+import { serialize, deserialize } from "../games/ws-save.mjs";
+import { declineTask, issueTasks, resolveTasks, promoteByMerit } from "../games/ws-court.mjs";
 
 const mk = (officerId) => createGame("changping", "qin", "normal", 99, officerId);
 
@@ -35,6 +36,33 @@ test("lord issues <=2 tasks with baselines and deadlines; completion pays merit+
   assert.equal(s.tasks.length, 0);
   assert.equal(s.officers.baiqi.merit, 40);
   assert.equal(s.officers.baiqi.trust, trustBefore + 6);
+});
+
+test("decline one order once without spending an action; persists in v3", () => {
+  const s = mk("baiqi");
+  issueTasks(s);
+  const [first, ...rest] = s.tasks;
+  const po = s.officers.baiqi;
+  assert.equal(declineTask(s, first.id), true);
+  assert.equal(declineTask(s, first.id), false);
+  assert.equal(po.acted, false);
+  assert.equal(po.merit, 0);
+  const saved = deserialize(serialize(s));
+  assert.deepEqual(saved.tasks, rest);
+  assert.equal(saved.officers.baiqi.trust, 56);
+});
+
+test("decline guards and trust floor", () => {
+  const s = mk("baiqi");
+  issueTasks(s);
+  const t = s.tasks[0];
+  for (const patch of [{ playerOfficerId: s.states.qin.ruler }, { turn: t.deadline + 1 }, { outcome: {} }]) {
+    assert.equal(declineTask({ ...s, ...patch }, t.id), false);
+  }
+  assert.equal(s.officers.baiqi.trust, 60);
+  s.officers.baiqi.trust = 2;
+  assert.equal(declineTask(s, t.id), true);
+  assert.equal(s.officers.baiqi.trust, 0);
 });
 
 test("expired task costs trust", () => {
