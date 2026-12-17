@@ -3,6 +3,7 @@ import { handleMomo } from "./momo.js";
 import { handleMcp } from "./mcp.js";
 import { handleOAuth } from "./oauth.js";
 import { handleAiGroup } from "./ai-group.js";
+import { handleTeamPasswordRecovery } from "./team-recovery.js";
 
 const GITHUB_CONTENTS_URL =
   "https://api.github.com/repos/anthonymankaho/myvault-data/contents/vault.json";
@@ -560,6 +561,11 @@ export default {
           typeof payload.system === "string" ? payload.system.toLowerCase() : "",
           payload
         );
+      case "team-password-recovery": {
+        if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
+        const result = await handleTeamPasswordRecovery(payload, env);
+        return jsonResponse(result.body, result.status, origin);
+      }
       case "set-standalone-code":
         return handleSetStandaloneCode(payload, request.headers.get("Authorization"), env, origin);
       case "standalone-code-status":
