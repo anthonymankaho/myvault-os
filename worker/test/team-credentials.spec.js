@@ -122,6 +122,18 @@ describe("send-team-credentials", () => {
     expect(raw).toContain("MPL · EIC · IDEAL · MCL");
   });
 
+  it("encodes the bilingual subject as an RFC 2047 encoded-word", async () => {
+    const calls = stubFetch();
+    const res = await worker.fetch(makeRequest({ username: "Joe" }), makeEnv());
+    expect(res.status).toBe(200);
+    const raw = decodeBase64url(calls.send[0].raw);
+    const line = raw.split("\r\n").find((l) => l.startsWith("Subject:"));
+    expect(line).toMatch(/^Subject: =\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/);
+    const b64 = line.slice("Subject: =?UTF-8?B?".length, -2);
+    const decoded = new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+    expect(decoded).toBe("Meyer Group accounting systems - your login 你嘅登入資料 (Joe)");
+  });
+
   it("rejects non-owners", async () => {
     stubFetch();
     const res = await worker.fetch(makeRequest({ username: "Joe" }, "Bearer someone-else"), makeEnv());

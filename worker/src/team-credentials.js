@@ -3,7 +3,7 @@
 // from anthonym@meyer-msc.com via the same Gmail send path as password recovery.
 // Codes are read server-side from the KV vault; they never pass through the caller.
 
-import { TEAM_PLAYERS, SYSTEM_LABELS, FROM_ADDRESS, base64url, gmailAccessToken } from "./team-recovery.js";
+import { TEAM_PLAYERS, SYSTEM_LABELS, FROM_ADDRESS, base64url, gmailAccessToken, mimeSubject } from "./team-recovery.js";
 
 const SYSTEM_ORDER = ["mpl", "gpl", "eic", "ideal", "mcl"];
 const PORTAL_URL = "https://anthonymankaho.github.io/auditor-portal/";
@@ -70,7 +70,7 @@ export async function handleSendTeamCredentials(payload, env, { readCode }) {
   const message = [
     `From: MyVault OS <${FROM_ADDRESS}>`,
     `To: ${player.email}`,
-    `Subject: Meyer Group accounting systems - your login 你嘅登入資料 (${player.username})`,
+    `Subject: ${mimeSubject(`Meyer Group accounting systems - your login 你嘅登入資料 (${player.username})`)}`,
     'Content-Type: text/plain; charset="UTF-8"',
     "",
     body

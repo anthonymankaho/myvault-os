@@ -50,6 +50,16 @@ function maskEmail(email) {
   return (local ? local[0] : "?") + "***@" + (domain || "");
 }
 
+// RFC 2047 encoded-word for non-ASCII header text. Raw UTF-8 in a Subject header
+// renders as mojibake in Gmail; the body is safe because it declares charset=UTF-8.
+export function mimeSubject(text) {
+  if (/^[\x20-\x7E]*$/.test(text)) return text;
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return "=?UTF-8?B?" + btoa(binary) + "?=";
+}
+
 export function base64url(text) {
   const bytes = new TextEncoder().encode(text);
   let binary = "";
