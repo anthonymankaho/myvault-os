@@ -1,0 +1,506 @@
+{
+  "task": "Generate one separate original transparent portrait per officer. Use officer_id exactly as the output filename.",
+  "format": "512x512 RGBA PNG or WebP; one portrait per file; no collages.",
+  "officers": [
+    {
+      "officer_id": "donganyu",
+      "name": "董安于",
+      "description": "趙氏家臣，築晉陽。《左傳》《史記》。後為趙鞅所殺以謝智氏。"
+    },
+    {
+      "officer_id": "douchou",
+      "name": "竇犨",
+      "description": "竇鳴犢。晉賢大夫。《史記·孔子世家》。趙鞅殺之。"
+    },
+    {
+      "officer_id": "simarangju",
+      "name": "司馬穰苴",
+      "description": "田穰苴。齊將，《司馬穰苴兵法》。《史記·司馬穰苴列傳》。待考：卒年。"
+    },
+    {
+      "officer_id": "baoguo",
+      "name": "鮑國",
+      "description": "鮑文子。齊卿。《左傳》。"
+    },
+    {
+      "officer_id": "guoxia",
+      "name": "國夏",
+      "description": "國惠子。齊卿。《左傳》。"
+    },
+    {
+      "officer_id": "gaozhang",
+      "name": "高張",
+      "description": "高昭子。齊卿。《左傳》。"
+    },
+    {
+      "officer_id": "liangqiuju",
+      "name": "梁丘據",
+      "description": "齊景公寵臣。《左傳》《晏子春秋》。"
+    },
+    {
+      "officer_id": "shenbaoxu",
+      "name": "申包胥",
+      "description": "楚臣。吳入郢，如秦乞師，哭秦庭七日，秦師乃出。《左傳·定公四年》。"
+    },
+    {
+      "officer_id": "zixi",
+      "name": "子西",
+      "description": "公子申。楚令尹，昭王兄。《左傳》。死於白公之亂。"
+    },
+    {
+      "officer_id": "ziqi",
+      "name": "子期",
+      "description": "公子結。楚司馬。《左傳》。死於白公之亂。"
+    },
+    {
+      "officer_id": "douxin",
+      "name": "鬬辛",
+      "description": "楚臣。昭王奔隨，護駕有功。《左傳》。"
+    },
+    {
+      "officer_id": "wangsunyouyu",
+      "name": "王孫由于",
+      "description": "楚臣。《左傳》。"
+    },
+    {
+      "officer_id": "zhongjian",
+      "name": "鍾建",
+      "description": "楚臣。《左傳》。"
+    },
+    {
+      "officer_id": "zipu",
+      "name": "子蒲",
+      "description": "秦將。前505年救楚敗吳。《左傳·定公五年》。"
+    },
+    {
+      "officer_id": "zihu",
+      "name": "子虎",
+      "description": "秦將。前505年救楚。《左傳》。"
+    },
+    {
+      "officer_id": "fuchai",
+      "name": "夫差",
+      "description": "吳王闔閭子。前495年即位。敗越於夫椒，後為越所滅。《左傳》《史記》。506年尚為世子（年齡估算）。"
+    },
+    {
+      "officer_id": "wangsunluo",
+      "name": "王孫駱",
+      "description": "吳臣。《國語·吳語》《吳越春秋》。待考：506年在位與否。"
+    },
+    {
+      "officer_id": "beili",
+      "name": "被離",
+      "description": "吳臣。《吳越春秋》（待考／演義成分）。"
+    },
+    {
+      "officer_id": "jiran",
+      "name": "計然",
+      "description": "范蠡之師，計然之策七。《史記·貨殖列傳》《吳越春秋》。待考。"
+    },
+    {
+      "officer_id": "kucheng",
+      "name": "苦成",
+      "description": "越臣。《吳越春秋》（待考）。"
+    },
+    {
+      "officer_id": "gaoru",
+      "name": "皋如",
+      "description": "越臣。《吳越春秋》（待考）。"
+    },
+    {
+      "officer_id": "mengsunheji",
+      "name": "孟孫何忌",
+      "description": "孟懿子。魯三桓孟氏。《左傳》。"
+    },
+    {
+      "officer_id": "shusunzhouchou",
+      "name": "叔孫州仇",
+      "description": "叔孫武叔。魯三桓叔氏。《左傳》。"
+    },
+    {
+      "officer_id": "yanghu",
+      "name": "陽虎",
+      "description": "季氏家臣，專魯政，「陪臣執國命」。《左傳》《論語》。後奔晉。"
+    },
+    {
+      "officer_id": "gongshanbuniu",
+      "name": "公山不狃",
+      "description": "季氏費宰。《左傳》《論語》。後以費叛。"
+    },
+    {
+      "officer_id": "zilu",
+      "name": "子路",
+      "description": "仲由。孔子弟子，季氏宰。《論語》《左傳》《史記》。死於衛蒯聵之亂。"
+    },
+    {
+      "officer_id": "leqi",
+      "name": "樂祁",
+      "description": "宋司城。《左傳》。待考：卒年。"
+    },
+    {
+      "officer_id": "ledaxin",
+      "name": "樂大心",
+      "description": "宋卿。《左傳》。"
+    },
+    {
+      "officer_id": "zhongji",
+      "name": "仲幾",
+      "description": "宋卿。《左傳·定公元年》。"
+    },
+    {
+      "officer_id": "kongyu",
+      "name": "孔圉",
+      "description": "孔文子。衛卿。《左傳》《論語》。"
+    },
+    {
+      "officer_id": "beigongxi",
+      "name": "北宮喜",
+      "description": "北宮文子。衛卿。《左傳》。"
+    },
+    {
+      "officer_id": "gongshuxu",
+      "name": "公叔戌",
+      "description": "公叔文子。衛卿。《左傳》《論語》。"
+    },
+    {
+      "officer_id": "shiqiu",
+      "name": "史鰌",
+      "description": "史魚。衛大夫，「邦有道如矢，邦無道如矢」。《論語》《左傳》。"
+    },
+    {
+      "officer_id": "mizixia",
+      "name": "彌子瑕",
+      "description": "衛靈公寵臣。《左傳》《史記》《韓非子》。"
+    },
+    {
+      "officer_id": "handa",
+      "name": "罕達",
+      "description": "罕武子。鄭卿。《左傳》。"
+    },
+    {
+      "officer_id": "sichuan",
+      "name": "駟歂",
+      "description": "駟莊子。鄭卿。《左傳》。待考：卒年。"
+    },
+    {
+      "officer_id": "guocan",
+      "name": "國參",
+      "description": "國桓子。鄭卿。《左傳》。"
+    },
+    {
+      "officer_id": "yuanpo",
+      "name": "轅頗",
+      "description": "陳卿。《左傳》。待考：506年已仕與否。"
+    },
+    {
+      "officer_id": "gongsunchen",
+      "name": "公孫辰",
+      "description": "蔡臣。《左傳·定公》。"
+    },
+    {
+      "officer_id": "gongsunxing",
+      "name": "公孫姓",
+      "description": "蔡臣。《左傳》。"
+    },
+    {
+      "officer_id": "liujuan",
+      "name": "劉卷",
+      "description": "劉文公。周卿。《左傳·定公四年》卒。"
+    },
+    {
+      "officer_id": "shanqi",
+      "name": "單旗",
+      "description": "單穆公。周卿。《左傳》《國語》。"
+    },
+    {
+      "officer_id": "changhong",
+      "name": "萇弘",
+      "description": "周大夫。萇弘化碧。《左傳》《史記》《莊子》。"
+    },
+    {
+      "officer_id": "gongziqian",
+      "name": "公子虔",
+      "description": "秦孝公兄／太子傅。商鞅刑之（劓）。《史記·商君列傳》。"
+    },
+    {
+      "officer_id": "jingjian",
+      "name": "景監",
+      "description": "秦宦者，薦商鞅於孝公。《史記》。"
+    },
+    {
+      "officer_id": "shijiao",
+      "name": "尸佼",
+      "description": "尸子。商鞅客，著《尸子》。《史記》《漢書·藝文志》。待考。"
+    },
+    {
+      "officer_id": "tianxu",
+      "name": "田需",
+      "description": "魏臣。《戰國策·魏策》。"
+    },
+    {
+      "officer_id": "tanzi",
+      "name": "檀子",
+      "description": "齊將。威王「寶四臣」之一，守南城。《史記·田敬仲完世家》。"
+    },
+    {
+      "officer_id": "qianfu",
+      "name": "黔夫",
+      "description": "齊臣。守徐州。《史記》。"
+    },
+    {
+      "officer_id": "zhongshou",
+      "name": "種首",
+      "description": "齊臣。備盜賊。《史記》。"
+    },
+    {
+      "officer_id": "tianpan",
+      "name": "田盼",
+      "description": "田朌。齊將，守高唐。《史記》《戰國策》。"
+    },
+    {
+      "officer_id": "duanganpeng",
+      "name": "段干朋",
+      "description": "齊臣。《戰國策·齊策》。"
+    },
+    {
+      "officer_id": "jiangyi",
+      "name": "江乙",
+      "description": "江一。楚臣，「狐假虎威」寓言說昭奚恤。《戰國策·楚策》。"
+    },
+    {
+      "officer_id": "zhouhou",
+      "name": "州侯",
+      "description": "楚寵臣。《戰國策》《荀子》。"
+    },
+    {
+      "officer_id": "dawuwu",
+      "name": "大戊午",
+      "description": "趙相。《史記·趙世家》。待考。"
+    },
+    {
+      "officer_id": "gongziexie",
+      "name": "公子緤",
+      "description": "趙公子。《史記·趙世家》。待考。"
+    },
+    {
+      "officer_id": "lumaoshou",
+      "name": "鹿毛壽",
+      "description": "燕臣。《史記·燕召公世家》。待考：350年已仕與否。"
+    },
+    {
+      "officer_id": "simaxi",
+      "name": "司馬喜",
+      "description": "司馬憙。中山相。《戰國策·中山策》《史記》。待考：350年已仕與否。"
+    },
+    {
+      "officer_id": "zhujiu",
+      "name": "諸咎",
+      "description": "越臣／世子。《越絕書》《竹書紀年》（待考）。"
+    },
+    {
+      "officer_id": "xiyoujun",
+      "name": "西周君",
+      "description": "西周國君（河南）。《史記·周本紀》。待考：名諱。"
+    },
+    {
+      "officer_id": "dongyoujun",
+      "name": "東周君",
+      "description": "東周國君（鞏）。《史記》。待考：名諱。"
+    },
+    {
+      "officer_id": "yanlv",
+      "name": "顏率",
+      "description": "東周臣。說齊救周、九鼎之辯。《戰國策·東周策》。"
+    },
+    {
+      "officer_id": "gongyixiu",
+      "name": "公儀休",
+      "description": "公儀子。魯相，奉法循理。《孟子》《史記·循吏列傳》。待考：350年在位與否。"
+    },
+    {
+      "officer_id": "gongsunmimou",
+      "name": "公孫彌牟",
+      "description": "公孫文子。衛卿。《左傳》。待考：350年仍在與否。"
+    },
+    {
+      "officer_id": "jingcui",
+      "name": "景翠",
+      "description": "楚將。《戰國策·楚策》。"
+    },
+    {
+      "officer_id": "zhouxiao",
+      "name": "周霄",
+      "description": "魏人。《孟子》《戰國策》。"
+    },
+    {
+      "officer_id": "gongshuhan",
+      "name": "公叔",
+      "description": "韓相。《戰國策·韓策》。待考：名諱。"
+    },
+    {
+      "officer_id": "guowei",
+      "name": "郭隗",
+      "description": "燕臣。「千金買馬骨」、黃金臺。《史記·燕召公世家》《戰國策》。"
+    },
+    {
+      "officer_id": "weiran",
+      "name": "魏冉",
+      "description": "穰侯。宣太后弟，秦相，舉白起。《史記·穰侯列傳》。"
+    },
+    {
+      "officer_id": "xuantaihou",
+      "name": "宣太后",
+      "description": "羋八子。秦昭襄王母，臨朝稱制。《史記》。"
+    },
+    {
+      "officer_id": "wangji",
+      "name": "王稽",
+      "description": "秦河東守，薦范雎。《史記·范雎列傳》。"
+    },
+    {
+      "officer_id": "zhenganping",
+      "name": "鄭安平",
+      "description": "秦將，救范雎。後降趙。《史記》。"
+    },
+    {
+      "officer_id": "mengao2",
+      "name": "蒙驁",
+      "description": "秦將，蒙恬祖父。伐韓魏趙。《史記·蒙恬列傳》。"
+    },
+    {
+      "officer_id": "chulong",
+      "name": "觸龍",
+      "description": "趙左師。觸龍說趙太后。《戰國策·趙策》。"
+    },
+    {
+      "officer_id": "yuqing",
+      "name": "虞卿",
+      "description": "趙上卿。《史記·平原君虞卿列傳》。"
+    },
+    {
+      "officer_id": "louhuan",
+      "name": "樓緩",
+      "description": "趙臣／秦相。《史記》《戰國策》。"
+    },
+    {
+      "officer_id": "pangnuan",
+      "name": "龐煖",
+      "description": "趙將。破燕殺劇辛。《史記·趙世家》。"
+    },
+    {
+      "officer_id": "diaobo",
+      "name": "貂勃",
+      "description": "齊臣，說田單。《戰國策·齊策》。"
+    },
+    {
+      "officer_id": "junwanghou",
+      "name": "君王后",
+      "description": "齊王建母，臨朝。《史記·田敬仲完世家》。"
+    },
+    {
+      "officer_id": "zhuangqiao",
+      "name": "莊蹻",
+      "description": "楚將，入滇。《史記·西南夷列傳》《荀子》。待考。"
+    },
+    {
+      "officer_id": "zhuhai",
+      "name": "朱亥",
+      "description": "信陵君力士，椎殺晉鄙。《史記·魏公子列傳》。"
+    },
+    {
+      "officer_id": "houying",
+      "name": "侯嬴",
+      "description": "夷門監者，信陵君客，竊符之謀。《史記》。"
+    },
+    {
+      "officer_id": "mangmao",
+      "name": "芒卯",
+      "description": "魏將。《戰國策·魏策》。待考。"
+    },
+    {
+      "officer_id": "qingqin",
+      "name": "卿秦",
+      "description": "燕將。《戰國策·燕策》。待考。"
+    },
+    {
+      "officer_id": "hanmin",
+      "name": "韓珉",
+      "description": "韓相。《戰國策·韓策》。待考。"
+    },
+    {
+      "officer_id": "lvbuwei",
+      "name": "呂不韋",
+      "description": "陽翟大賈，「奇貨可居」。秦相，著《呂氏春秋》。《史記·呂不韋列傳》。"
+    },
+    {
+      "officer_id": "wangwan",
+      "name": "王綰",
+      "description": "秦丞相。《史記·秦始皇本紀》。"
+    },
+    {
+      "officer_id": "fengjie",
+      "name": "馮劫",
+      "description": "秦御史大夫／將。《史記》。"
+    },
+    {
+      "officer_id": "yaojia",
+      "name": "姚賈",
+      "description": "秦客卿，讒韓非。《史記》《戰國策》。"
+    },
+    {
+      "officer_id": "mengtian",
+      "name": "蒙恬",
+      "description": "秦將，北逐匈奴、築長城。《史記·蒙恬列傳》。238年尚少（年齡估算）。"
+    },
+    {
+      "officer_id": "mengyi",
+      "name": "蒙毅",
+      "description": "蒙恬弟，秦上卿。《史記》。238年尚少（估算）。"
+    },
+    {
+      "officer_id": "zhaojia",
+      "name": "公子嘉",
+      "description": "趙公子嘉。邯鄲破後自立代王。《史記》。"
+    },
+    {
+      "officer_id": "fanzeng",
+      "name": "范增",
+      "description": "居鄛人，項羽謀士，「亞父」。《史記·項羽本紀》。238年隱居（待考：出仕與否）。"
+    },
+    {
+      "officer_id": "xiangliang",
+      "name": "項梁",
+      "description": "項燕子。《史記·項羽本紀》。238年尚少（估算）。"
+    },
+    {
+      "officer_id": "duanganchong",
+      "name": "段干崇",
+      "description": "魏臣。《戰國策·魏策》。待考。"
+    },
+    {
+      "officer_id": "gaojianli",
+      "name": "高漸離",
+      "description": "荊軻友，善擊筑。《史記·刺客列傳》。"
+    },
+    {
+      "officer_id": "tianguang",
+      "name": "田光",
+      "description": "燕處士，薦荊軻，自殺以激之。《史記》。"
+    },
+    {
+      "officer_id": "fanyuqi",
+      "name": "樊於期",
+      "description": "秦叛將奔燕，獻首於荊軻。《史記》。待考：是否即桓齮。"
+    },
+    {
+      "officer_id": "zhangliang",
+      "name": "張良",
+      "description": "韓人，字子房。後佐劉邦。《史記·留侯世家》。238年尚少（估算）。"
+    },
+    {
+      "officer_id": "jitan",
+      "name": "籍談",
+      "description": "晉臣。《左傳·昭公》「籍父無後」。待考。"
+    }
+  ]
+}
