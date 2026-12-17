@@ -9,7 +9,7 @@ import { createBattle, autoResolveBattle, finalizeBattle } from "./ws-battle.mjs
 import { runAiTurn } from "./ws-ai.mjs";
 import { checkScriptedEvents, checkBattleEvents, rollRandomEvents, applyEventEffects } from "./ws-events.mjs";
 import { proposeDiplomacy, aiDiplomacy } from "./ws-diplomacy.mjs";
-import { INITIAL_RANKS, refreshStats, seedCourt, appointOffice, armyCap, proclaimEmperor, zhouCommand, issueTasks, resolveTasks } from "./ws-court.mjs";
+import { INITIAL_RANKS, refreshStats, seedCourt, appointOffice, armyCap, proclaimEmperor, zhouCommand, issueTasks, resolveTasks, creditDomestic } from "./ws-court.mjs";
 
 export const DIFFICULTIES = {
   easy: { name: "輕鬆", en: "Easy", aiResource: 0.85, aiAggression: 0.8, playerBonus: 1.15 },
@@ -282,6 +282,8 @@ export function develop(state, cityId, type, officerId, troopType = "infantry") 
   if (!spec) return { ok: false, reason: "未知內政。" };
   const pol = officer.stats.pol, cha = officer.stats.cha, lead = officer.stats.lead, war = officer.stats.war;
   const emperor = traitMult(officer, "all");
+  const action = type === "relief" ? "order" : type;
+  const before = city[action];
   let gain = 0, side = "";
 
   if (type === "recruit") {
@@ -317,6 +319,9 @@ export function develop(state, cityId, type, officerId, troopType = "infantry") 
     const statKey = { agriculture: "agriculture", commerce: "commerce", defense: "defense", order: "order", train: "training" }[type];
     city[statKey] = clamp(city[statKey] + gain, 0, 100);
     if (officerId === state.playerOfficerId) officer.merit += Math.max(1, round(gain / 2));
+  }
+  if (officerId === state.playerOfficerId && city.state === state.playerState) {
+    creditDomestic(state, cityId, action, type === "recruit" ? gain : city[action] - before);
   }
   officer.acted = true;
   const label = type === "recruit" ? `徵兵+${gain}` : type === "relief" ? `治安+${gain}` : `${spec.name}+${gain}`;
@@ -389,6 +394,7 @@ export function recruitOfficer(state, cityId, targetId, officerId, gift = 0) {
   const officer = check.officer;
   const target = state.officers[targetId];
   if (!target || target.location !== cityId) return { ok: false, reason: "目標不在該城。" };
+  if (targetId === state.playerOfficerId && target.status === "captured") return { ok: false, reason: "玩家武將仍在羈押中。" };
   if (target.status !== "free" && target.status !== "captured") return { ok: false, reason: "目標不可登用。" };
   const goldCost = 200 + gift;
   if (!spend(city, goldCost, 0)) return { ok: false, reason: "金錢不足。" };
@@ -428,7 +434,9 @@ export function transferOfficer(state, officerId, toCityId) {
   const officer = state.officers[officerId];
   if (!officer || officer.status !== "active") return { ok: false, reason: "武將不在職。" };
   if (officer.acted) return { ok: false, reason: "本回合已行動。" };
+  if (officer.wounded > 0) return { ok: false, reason: `${officer.name}傷病未癒。` };
   const from = state.cities[officer.location];
+  if (!from || !from.officers.includes(officerId)) return { ok: false, reason: "武將不在城中。" };
   const to = state.cities[toCityId];
   if (!to || to.state !== officer.state) return { ok: false, reason: "目標非己方城市。" };
   if (!from.adjacent.includes(toCityId)) return { ok: false, reason: "只能移動至相鄰城市。" };
@@ -440,6 +448,64 @@ export function transferOfficer(state, officerId, toCityId) {
   officer.acted = true;
   log(state, `${officer.name}自${from.name}移駐${to.name}。`, "personnel");
   return { ok: true };
+}
+
+export function resignOfficer(state) {
+  if (state.outcome) return { ok: false, reason: "本局已結束。" };
+  const officer = state.officers[state.playerOfficerId];
+  if (!officer || officer.status !== "active" || !officer.state) return { ok: false, reason: "只有在職武將可辭官。" };
+  if (state.states[officer.state]?.ruler === officer.id) return { ok: false, reason: "君主辭位須另行處理。" };
+  const city = state.cities[officer.location];
+  if (!city || !city.officers.includes(officer.id)) return { ok: false, reason: "武將不在城中。" };
+
+  const stateName = STATES[officer.state]?.name ?? officer.state;
+  const cityName = city.name;
+  city.officers = city.officers.filter((id) => id !== officer.id);
+  if (city.governor === officer.id) city.governor = null;
+  officer.status = "free";
+  officer.state = null;
+  officer.position = null;
+  officer.office = null;
+  officer.loyalty = 50;
+  refreshStats(state, officer);
+  const voided = (state.tasks ?? []).filter((task) => task.status === "active").length;
+  state.tasks = [];
+  state.outcome = { result: "resigned", text: `${officer.name}辭去${stateName}官職，退隱於${cityName}。` };
+  log(state, `${officer.name}辭官退隱；${voided}項未完任務作廢，信任不變。`, "outcome");
+  return { ok: true, voided };
+}
+
+export function defectOfficer(state, toCityId) {
+  if (state.outcome) return { ok: false, reason: "本局已結束。" };
+  const officer = state.officers[state.playerOfficerId];
+  if (!officer || officer.status !== "active" || !officer.state) return { ok: false, reason: "只有在職武將可投效。" };
+  const fromState = officer.state;
+  if (state.states[fromState]?.ruler === officer.id) return { ok: false, reason: "君主易主須另行處理。" };
+  if (officer.acted) return { ok: false, reason: "本回合已行動。" };
+  if (officer.wounded > 0) return { ok: false, reason: `${officer.name}傷病未癒。` };
+  const from = state.cities[officer.location];
+  if (!from || !from.officers.includes(officer.id) || from.state !== fromState) return { ok: false, reason: "武將不在本國城中。" };
+  const to = state.cities[toCityId];
+  if (!to?.active || !to.state || !state.states[to.state]?.alive || to.state === fromState) return { ok: false, reason: "目標須為另一存續國家的城池。" };
+  if (!from.adjacent.includes(toCityId)) return { ok: false, reason: "只能投效相鄰城池所屬之國。" };
+
+  const fromName = state.states[fromState]?.name ?? fromState;
+  const toName = state.states[to.state]?.name ?? to.state;
+  from.officers = from.officers.filter((id) => id !== officer.id);
+  if (from.governor === officer.id) from.governor = null;
+  officer.office = null;
+  officer.position = null;
+  officer.state = to.state;
+  officer.location = toCityId;
+  officer.loyalty = 55;
+  officer.acted = true;
+  refreshStats(state, officer);
+  if (!to.officers.includes(officer.id)) to.officers.push(officer.id);
+  const voided = (state.tasks ?? []).filter((task) => task.status === "active").length;
+  state.tasks = [];
+  state.playerState = to.state;
+  log(state, `${officer.name}自${fromName}改投${toName}，移駐${to.name}；${voided}項未完任務作廢。`, "personnel");
+  return { ok: true, fromState, toState: to.state, voided };
 }
 
 export function appointGovernor(state, cityId, officerId) {
@@ -663,7 +729,12 @@ function disbandArmy(state, army) {
     mergeComp(fallback.comp, army.comp); fallback.troops = compTotal(fallback.comp); fallback.food += army.food;
     for (const id of army.officers) { const o = state.officers[id]; if (o) { o.location = fallback.id; o.status = "active"; if (!fallback.officers.includes(id)) fallback.officers.push(id); } }
   } else {
-    for (const id of army.officers) { const o = state.officers[id]; if (o) o.status = "captured"; }
+    for (const id of army.officers) {
+      const o = state.officers[id];
+      if (!o) continue;
+      o.status = "captured";
+      if (id === state.playerOfficerId) o.capturedAtTurn = state.turn;
+    }
   }
 }
 
@@ -760,12 +831,12 @@ function upkeep(state) {
     const drift = (officer.ambition > 70 ? 2 : 0) + weakness - (officer.traits.includes("忠義") ? 2 : 1);
     officer.loyalty = clamp(officer.loyalty - drift + randomInt(state, -1, 1), 0, 100);
     if (officer.loyalty < 25 && officer.ambition > 65 && chance(state, 0.12)) {
-      defectOfficer(state, officer);
+      aiDefectOfficer(state, officer);
     }
   }
 }
 
-function defectOfficer(state, officer) {
+function aiDefectOfficer(state, officer) {
   const rivals = Object.values(state.states).filter((s) => s.alive && s.key !== officer.state && s.relations[officer.state]?.value < -20);
   const target = pick(state, rivals);
   const from = state.cities[officer.location];
@@ -808,14 +879,24 @@ function ageOfficers(state) {
 export function succeedRuler(state, key) {
   const st = state.states[key];
   if (!st?.alive) return;
-  const candidates = officersOf(state, key).filter((o) => o.id !== st.ruler);
+  const formerRulerId = st.ruler;
+  const formerRuler = state.officers[formerRulerId];
+  const playerRulerDied = state.playerState === key && state.playerOfficerId === formerRulerId &&
+    (!formerRuler || formerRuler.status === "dead" || formerRuler.state !== key);
+  const candidates = officersOf(state, key).filter((o) => o.id !== formerRulerId);
   const heir = candidates.sort((a, b) => (b.stats.cha + b.stats.pol) - (a.stats.cha + a.stats.pol))[0];
   if (heir) {
-    const old = state.officers[st.ruler];
+    const old = formerRuler;
     st.ruler = heir.id; heir.loyalty = 100;
     heir.office = null; // ruler holds rank, not office
     refreshStats(state, old); refreshStats(state, heir);
     log(state, `${STATES[key].name}以${heir.name}繼位（史實繼承人待考，遊戲以重臣繼之）。`, "succession");
+    if (playerRulerDied) {
+      const voided = (state.tasks ?? []).filter((task) => task.status === "active").length;
+      state.tasks = [];
+      state.playerOfficerId = heir.id;
+      log(state, `玩家承繼${STATES[key].name}君位；${voided}項未完任務作廢。`, "succession");
+    }
   } else {
     eliminateState(state, key, "無後繼");
   }
@@ -923,9 +1004,32 @@ export function startPlayerPhase(state) {
     if (!ruler || ruler.status === "dead" || ruler.state !== st.key) succeedRuler(state, st.key);
   }
   const po = state.officers[state.playerOfficerId];
-  if (po && (po.status === "dead" || po.status === "captured") && !state.outcome) {
-    state.outcome = { result: "defeat", text: "仕途終結：身死或被俘， career ended。" };
-    log(state, "玩家武將身死或被俘，仕途終結。", "outcome");
+  if (po?.status === "captured" && !state.outcome) {
+    if (!Number.isInteger(po.capturedAtTurn)) po.capturedAtTurn = state.turn;
+    const activeTasks = (state.tasks ?? []).filter((task) => task.status === "active").length;
+    if (activeTasks) log(state, `${po.name}被俘，${activeTasks}項未完任務作廢。`, "personnel");
+    state.tasks = [];
+    const prison = state.cities[po.capturedCityId ?? po.location];
+    const retaken = prison?.state === state.playerState && po.capturedBy !== state.playerState;
+    const timeServed = state.turn - po.capturedAtTurn;
+    const home = retaken ? prison : citiesOf(state, state.playerState).find((c) => c.tier === "capital") ?? citiesOf(state, state.playerState)[0];
+    if (home && (retaken || timeServed >= 3)) {
+      po.status = "active";
+      po.state = state.playerState;
+      po.location = home.id;
+      po.capturedBy = null;
+      po.capturedAtTurn = null;
+      po.capturedCityId = null;
+      po.office = null;
+      po.position = null;
+      po.acted = true;
+      if (!home.officers.includes(po.id)) home.officers.push(po.id);
+      log(state, `${po.name}自${prison?.name ?? "敵營"}獲釋，歸返${home.name}。`, "personnel");
+    }
+  }
+  if (po?.status === "dead" && !state.outcome) {
+    state.outcome = { result: "defeat", text: "仕途終結：身死。" };
+    log(state, "玩家武將身死，仕途終結。", "outcome");
   }
   checkVictory(state);
   return state;

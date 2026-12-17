@@ -4,14 +4,14 @@
 import { STATES, CITY_BY_ID, OFFICER_BY_ID, TERRAIN_LABELS, TRAITS, POSITIONS, TROOP_TYPES } from "./ws-data.mjs";
 import { SCENARIOS, SCENARIO_BY_ID } from "./ws-scenarios.mjs";
 import {
-  createGame, develop, DOMESTIC, search, recruitOfficer, reward, transferOfficer,
+  createGame, develop, DOMESTIC, search, recruitOfficer, reward, transferOfficer, resignOfficer, defectOfficer,
   appointGovernor, assignPosition, moveArmy, transport, attack, stratagem, STRATAGEMS,
   diplomacy, endTurn, startPlayerPhase, citiesOf, officersOf, officersInCity,
   activeOfficersInCity, freeOfficersInCity, stateTotals, troopCap, TROOP_POP_RATIO,
   DIFFICULTIES, TAX_RATES, isPlayer, compTotal, compAttack, compDefense,
 } from "./ws-engine.mjs";
 import { DIPLOMACY_ACTIONS, DEBATE_CARDS, debateRound } from "./ws-diplomacy.mjs";
-import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS } from "./ws-court.mjs";
+import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS, careerProspect } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
 import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS, hexTacticOptions } from "./ws-hexbattle.mjs";
 import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder, taskDesc, taskProgress, canDeclineTask, declineTask, DECLINE_COST, MERIT_GRADES } from "./ws-court.mjs";
@@ -29,6 +29,20 @@ const ui = {
 };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const OFFICER_PORTRAITS = Object.freeze({ baiqi: "baiqi.webp", shangyang: "shangyang.webp", yueyi: "yueyi.webp" });
+function portraitMarkup(officerId, name, size = "") {
+  const initials = Array.from(name ?? "?").slice(0, 2).join("");
+  const file = OFFICER_PORTRAITS[officerId];
+  return `<span class="officer-portrait ${size}" aria-hidden="true"><span class="portrait-fallback">${esc(initials)}</span>${file ? `<img data-officer-portrait src="./portraits/${file}" alt="" loading="lazy">` : ""}</span>`;
+}
+function wirePortraits(root) {
+  root.querySelectorAll("img[data-officer-portrait]").forEach((image) => {
+    const showImage = () => image.closest(".officer-portrait")?.classList.add("has-image");
+    image.addEventListener("load", showImage, { once: true });
+    image.addEventListener("error", () => image.remove(), { once: true });
+    if (image.complete && image.naturalWidth > 0) showImage();
+  });
+}
 function officerChoices() {
   const sc = SCENARIO_BY_ID[ui.scenario];
   const ids = [sc.rulers[ui.playerState]];
@@ -157,7 +171,7 @@ function renderTitle() {
     render();
   });
   app.querySelector("#continue-auto")?.addEventListener("click", () => {
-    try { ui.state = saves.load("auto"); ui.screen = "game"; ui.selectedCity = citiesOf(ui.state, ui.playerState = ui.state.playerState)[0]?.id; render(); }
+    try { ui.state = saves.load("auto"); ui.screen = ui.state.outcome ? "outcome" : "game"; ui.selectedCity = citiesOf(ui.state, ui.playerState = ui.state.playerState)[0]?.id; render(); }
     catch (e) { toast(e.message); }
   });
   app.querySelector("#title-load").addEventListener("click", () => openSaveLoad("load"));
@@ -410,8 +424,47 @@ function renderBaseMap(under = "") {
     </g>`;
 }
 
+function cityLabelLayout(cities) {
+  const placed = [];
+  const labels = new Map();
+  const priority = (city) => city.id === ui.selectedCity ? 0 : city.tier === "capital" ? 1 : city.tier === "major" ? 2 : 3;
+  const ordered = [...cities].sort((a, b) => priority(a) - priority(b) || a.id.localeCompare(b.id));
+  const overlap = (a, b, pad = 2) => a.left < b.right + pad && a.right + pad > b.left && a.top < b.bottom + pad && a.bottom + pad > b.top;
+  for (const city of ordered) {
+    const radius = city.tier === "capital" ? 9 : city.tier === "major" ? 7 : 5.5;
+    const width = Math.max(24, Array.from(city.name).length * 15 + 6);
+    const directions = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+    const candidates = [];
+    for (let ring = 0; ring < 5; ring += 1) for (const [dx, dy] of directions) {
+      const extra = ring * 17;
+      const horizontal = radius + width / 2 + 5 + extra;
+      const vertical = radius + 10 + extra;
+      const x = city.x + (dx === 0 ? 0 : dx * horizontal);
+      const y = city.y + (dy === 0 ? 4 : dy * vertical);
+      const box = { left: x - width / 2, right: x + width / 2, top: y - 14, bottom: y + 7 };
+      if (box.left < 112 || box.right > 908 || box.top < 32 || box.bottom > 548) continue;
+      const labelHits = placed.filter((other) => overlap(box, other.box)).length;
+      const nodeHits = cities.filter((other) => other.id !== city.id).filter((other) => {
+        const otherRadius = other.tier === "capital" ? 11 : other.tier === "major" ? 9 : 7;
+        const px = clamp(other.x, box.left, box.right);
+        const py = clamp(other.y, box.top, box.bottom);
+        const troopWidth = Math.max(12, String(fmt(other.troops)).length * 5.1);
+        const troopBox = { left: other.x - troopWidth / 2, right: other.x + troopWidth / 2, top: other.y + otherRadius + 4, bottom: other.y + otherRadius + 16 };
+        return Math.hypot(px - other.x, py - other.y) < otherRadius + 2 || overlap(box, troopBox, 2);
+      }).length;
+      candidates.push({ x, y, box, score: labelHits * 100 + nodeHits * 10 + Math.hypot(x - city.x, y - city.y) / 100 });
+    }
+    candidates.sort((a, b) => a.score - b.score);
+    const position = candidates[0] ?? { x: city.x, y: city.y - radius - 5, box: { left: city.x - width / 2, right: city.x + width / 2, top: city.y - radius - 17, bottom: city.y - radius - 2 } };
+    labels.set(city.id, position);
+    placed.push({ id: city.id, box: position.box });
+  }
+  return labels;
+}
+
 function renderMap(s) {
   const active = Object.values(s.cities).filter((c) => c.active && c.state);
+  const labelPositions = cityLabelLayout(active);
   const byState = {};
   for (const c of active) (byState[c.state] ??= []).push(c);
   // Contiguous bloc fills (RTK8 style): each city owns its Voronoi cell; cells
@@ -462,12 +515,15 @@ function renderMap(s) {
     const color = stateColor(c.state);
     const sel = c.id === ui.selectedCity;
     const r = c.tier === "capital" ? 9 : c.tier === "major" ? 7 : 5.5;
+    const label = labelPositions.get(c.id) ?? { x: c.x, y: c.y - r - 5 };
+    const labelOffset = Math.hypot(label.x - c.x, label.y - c.y) > r + 18;
     nodes += `<g class="city-node" data-city="${c.id}">
-      ${sel ? `<circle cx="${c.x}" cy="${c.y}" r="${r + 7}" fill="none" stroke="#e6c65a" stroke-width="2"><animate attributeName="r" values="${r + 5};${r + 9};${r + 5}" dur="2s" repeatCount="indefinite"/></circle>` : ""}
+      ${sel ? `<circle class="city-selection" cx="${c.x}" cy="${c.y}" r="${r + 7}" fill="none" stroke="#e6c65a" stroke-width="2"/>` : ""}
       <circle class="dot" cx="${c.x}" cy="${c.y}" r="${r}" fill="${color}" stroke="#0c1210" stroke-width="2"/>
       ${c.tier === "capital" ? `<circle cx="${c.x}" cy="${c.y}" r="${r - 3.5}" fill="#0c1210"/>` : ""}
       ${c.terrain === "pass" ? `<g transform="translate(${c.x + r + 3},${c.y - 6})"><path d="M0,9 h12 v-6 h-2 v-2 h-2 v2 h-4 v-2 h-2 v2 h-2 z" fill="#e8dcc0" fill-opacity="0.9" stroke="#0c1210" stroke-width="0.8"/></g>` : ""}
-      <text class="city-label" x="${c.x}" y="${c.y - r - 5}" text-anchor="middle">${esc(c.name)}</text>
+      ${labelOffset ? `<path class="city-label-leader" d="M${c.x},${c.y} L${label.x},${label.y - 4}"/>` : ""}
+      <text class="city-label" x="${label.x}" y="${label.y}" text-anchor="middle">${esc(c.name)}</text>
       <text class="city-troops" x="${c.x}" y="${c.y + r + 11}" text-anchor="middle">${fmt(c.troops)}</text>
     </g>`;
   }
@@ -482,7 +538,7 @@ function renderMap(s) {
   }
   const legend = Object.keys(byState).map((k) => `<span class="legend-chip" data-legend="${k}" style="color:${stateColor(k)};border-color:${stateColor(k)}66">${stateName(k)}</span>`).join("")
     + `<span class="legend-chip" style="color:#93a383;border-color:#93a38366;cursor:default">山地</span><span class="legend-chip" style="color:#5a8aaa;border-color:#5a8aaa66;cursor:default">河流</span><span class="legend-chip" style="color:#e8dcc0;border-color:#e8dcc066;cursor:default">道路</span><span class="legend-chip" style="color:#4a7a4a;border-color:#4a7a4a66;cursor:default">林地</span><span class="legend-chip" style="color:#e8dcc0;border-color:#e8dcc066;cursor:default">關隘</span>`;
-  return `<svg viewBox="110 30 800 520" preserveAspectRatio="xMidYMid meet">
+  return `<svg viewBox="110 30 800 520" preserveAspectRatio="xMidYMid meet" aria-label="戰國地圖">
     <defs><clipPath id="ws-land"><path d="${LAND}"/></clipPath></defs>
     <rect x="110" y="30" width="800" height="520" fill="transparent"/>
     ${renderBaseMap(territories)}${edges}${nodes}${armies}
@@ -490,9 +546,22 @@ function renderMap(s) {
 }
 
 function wireMap() {
-  app.querySelectorAll(".city-node").forEach((g) => g.addEventListener("click", () => {
-    ui.selectedCity = g.dataset.city; ui.tab = "city"; render();
-  }));
+  app.querySelectorAll(".city-node").forEach((g) => {
+    g.setAttribute("tabindex", "0");
+    g.setAttribute("role", "button");
+    g.setAttribute("aria-pressed", String(g.dataset.city === ui.selectedCity));
+    const city = ui.state.cities[g.dataset.city];
+    g.setAttribute("aria-label", `${city.name}，${stateName(city.state)}，${TERRAIN_LABELS[city.terrain]}`);
+    const select = (keyboard = false) => {
+      const cityId = g.dataset.city;
+      ui.selectedCity = cityId; ui.tab = "city"; render();
+      if (keyboard) requestAnimationFrame(() => app.querySelector(`.city-node[data-city="${cityId}"]`)?.focus());
+    };
+    g.addEventListener("click", () => select());
+    g.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(true); }
+    });
+  });
   app.querySelectorAll("[data-legend]").forEach((chip) => chip.addEventListener("click", () => {
     const k = chip.dataset.legend;
     const cap = citiesOf(ui.state, k).find((c) => c.tier === "capital") ?? citiesOf(ui.state, k)[0];
@@ -519,23 +588,83 @@ function statBar(label, value, max, color) {
   return `<div class="stat" title="${label}：${fmt(value)} / ${fmt(max)}"><small>${label}</small><b>${fmt(value)}</b><div class="bar"><i style="width:${pct}%;background:${color}"></i></div></div>`;
 }
 
+function transferShortcut(s, po, cityId) {
+  const from = s.cities[po.location];
+  const to = s.cities[cityId];
+  if (po.wounded > 0) return "傷病未癒，未能移駐";
+  if (po.acted) return "本回合已行動，未能移駐";
+  if (po.status !== "active" || !from || !from.officers.includes(po.id)) return "不在城中，未能移駐";
+  if (!to || to.state !== po.state) return "目標非己方城市";
+  if (!from.adjacent.includes(cityId)) return "須先移動至目標城市";
+  return `<button class="btn btn-sm" data-transfer="${esc(cityId)}">移駐${esc(to.name)}</button>`;
+}
+
+function renderCareerTask(s, po, t) {
+  const progress = taskProgress(s, t);
+  const turnsLeft = Math.max(0, t.deadline - s.turn + 1);
+  const deadlineLabel = s.turn > t.deadline ? "已逾期" : `剩餘 ${turnsLeft} 回合・第 ${t.deadline} 回合到期`;
+  let action = "";
+  if (t.personal != null) {
+    const target = t.type === "develop" ? 8 : t.amount;
+    let label = "";
+    if (progress >= 1) label = "已達標，回合結束時結算";
+    else if (s.turn > t.deadline) label = "已逾期";
+    else if (s.cities[t.city]?.state !== po.state) label = "目標城市已失守";
+    else if (po.location !== t.city) label = transferShortcut(s, po, t.city);
+    else if (po.acted) label = "本回合已行動";
+    else if (po.wounded > 0) label = "傷病未癒";
+    else if (canDeclineTask(s, t)) label = `<button class="btn btn-sm btn-primary" data-work="${esc(t.id)}">辦理任務</button>`;
+    action = `<div class="hint career-task-status">可用行動：${label}</div><div class="hint">個人進度 ${fmt(t.personal)} / ${fmt(target)}</div>`;
+  }
+  return `<div class="kv career-task-head"><span class="career-task-name">${esc(taskDesc(s, t))}</span><span class="career-task-meta">功績 +${fmt(t.merit)}・${deadlineLabel}</span></div>
+    ${action}
+    ${canDeclineTask(s, t) ? `<button class="btn btn-sm" data-decline="${esc(t.id)}">拒令（信任 −${Math.min(po.trust, DECLINE_COST)}）</button>` : ""}
+    <div class="bar career-task-progress" role="progressbar" aria-label="任務進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress * 100)}" aria-valuetext="${Math.round(progress * 100)}%" style="height:6px;margin:4px 0 8px"><i aria-hidden="true" style="width:${Math.round(progress * 100)}%;background:#2dd4bf"></i></div>`;
+}
+
 function renderCareerPanel(s) {
   const po = s.officers[s.playerOfficerId];
   if (!po) return `<div class="hint">無玩家武將。</div>`;
   const isLord = s.states[po.state]?.ruler === po.id;
+  const isCaptured = po.status === "captured";
+  const captivityLeft = Math.max(0, 3 - Math.max(0, s.turn - (po.capturedAtTurn ?? s.turn)));
+  const canResign = po.status === "active" && !!po.state && !isLord && s.cities[po.location]?.officers.includes(po.id);
+  const home = s.cities[po.location];
+  const defectionTargets = po.status === "active" && !!po.state && !isLord && !po.acted && po.wounded <= 0 && home?.state === po.state && home.officers.includes(po.id)
+    ? home.adjacent.map((id) => s.cities[id]).filter((city) => city?.active && city.state && city.state !== po.state && s.states[city.state]?.alive)
+    : [];
   const grade = MERIT_GRADES.findIndex(([k]) => k === po.office);
   const next = MERIT_GRADES[grade + 1];
-  return `<div class="card"><h4 style="color:${stateColor(po.state)}">仕官・${esc(po.name)} ${po.office ? `<span class="pill">${officeName(po.office, po.state)}</span>` : ""} ${isLord ? '<span class="pill" style="color:#fde68a">君主</span>' : ""}</h4>
+  const prospect = careerProspect(s, po.id);
+  const trustBand = po.trust >= 70 ? "良好" : po.trust >= 40 ? "尚可" : po.trust >= 20 ? "偏低" : "危急";
+  const goalName = prospect.office ? officeName(prospect.office, po.state) : "—";
+  const incumbents = prospect.incumbents.map((candidate) => esc(candidate.name)).join("、") || "無";
+  const slotCount = prospect.office ? OFFICE_BY_KEY[prospect.office].slots : null;
+  const slotLabel = slotCount == null ? `${prospect.incumbents.length}席・不限額` : `${prospect.incumbents.length}/${slotCount}席`;
+  const goalText = prospect.status === "ready"
+    ? `已達功績門檻（${prospect.required}），名額${slotLabel}；可由主公晉升。${prospect.incumbents.length ? `在任：${incumbents}。` : ""}`
+    : prospect.status === "blocked"
+      ? `已達功績門檻（${prospect.required}），但名額已滿；競爭者：${incumbents}。`
+      : prospect.status === "earning"
+        ? `尚需功績 ${prospect.remaining}（${po.merit}/${prospect.required}）；名額${slotLabel}${prospect.incumbents.length ? `，在任：${incumbents}` : ""}。`
+        : prospect.status === "max" ? "已達最高官階。" : isCaptured ? "在押期間暫停仕途晉升。" : "—";
+  return `<div class="card"><div class="career-profile">${portraitMarkup(po.id, po.name)}<div class="career-identity"><h4 class="career-card-title" style="color:${stateColor(po.state)}">仕官・${esc(po.name)} ${po.office ? `<span class="pill">${officeName(po.office, po.state)}</span>` : ""} ${isLord ? '<span class="pill" style="color:#fde68a">君主</span>' : isCaptured ? '<span class="pill" style="color:#f0a0a0">被俘</span>' : ""}</h4><div class="hint">${esc(stateName(po.state))}・信任 ${po.trust}・忠誠 ${po.loyalty}</div></div></div>
     <div class="stat-grid">
       ${statBar("功績", po.merit, next ? next[1] : 3200, "#e6c65a")}
       ${statBar("信任", po.trust, 100, "#2dd4bf")}
       ${statBar("忠誠", po.loyalty, 100, "#a0d080")}
     </div>
-    <div class="hint" style="margin-top:8px">${isLord ? "你即主公：無須受令，逕行國政。" : `主公：${esc(s.officers[s.states[po.state]?.ruler]?.name ?? "")}。完成任務立功；功績至${next ? next[1] : "—"}可拜${next ? OFFICE_BY_KEY[next[0]].name : "極品"}。信任過低恐遭罷誅（C4）。`}</div>
+    <div class="kv"><span>信任狀態</span><span>${trustBand}</span></div>
+    <div class="hint">任務完成信任+6；逾期−8；拒令最多−4。</div>
+    <div class="kv"><span>個人目標</span><span>${esc(goalName)}</span></div>
+    <div class="hint">${goalText}</div>
+    <div class="hint" style="margin-top:8px">${isCaptured ? `你被俘於${esc(s.cities[po.capturedCityId ?? po.location]?.name ?? "敵營")}。${captivityLeft ? `尚需推進${captivityLeft}回合，或待此城收復，即可獲釋；請按「結束回合」。` : "即將獲釋。"}` : isLord ? "你即主公：無須受令，逕行國政。" : `主公：${esc(s.officers[s.states[po.state]?.ruler]?.name ?? "")}。完成任務立功；功績至${next ? next[1] : "—"}可拜${next ? OFFICE_BY_KEY[next[0]].name : "極品"}。信任過低恐遭罷誅（C4）。`}</div>
+    ${canResign ? '<button class="btn btn-sm" data-resign style="margin-top:10px">辭官退隱</button>' : ""}
+    ${defectionTargets.length ? '<button class="btn btn-sm" data-defect style="margin:10px 0 0 6px">投效鄰國</button>' : ""}
   </div>
   <div class="card"><h4>主公任務 Tasks（${(s.tasks ?? []).length}）</h4>
-    ${(s.tasks ?? []).length ? (s.tasks ?? []).map((t) => `<div class="kv"><span>${esc(taskDesc(s, t))}</span><span>功${t.merit}・限第${t.deadline}回合</span></div>${canDeclineTask(s, t) ? `<button class="btn btn-sm" data-decline="${esc(t.id)}">拒令（信任 −${Math.min(po.trust, DECLINE_COST)}）</button>` : ""}<div class="bar" style="height:6px;margin:4px 0 8px"><i style="width:${Math.round(taskProgress(s, t) * 100)}%;background:#2dd4bf"></i></div>`).join("") : `<div class="hint">${isLord ? "君主無任務。" : "本回合無新令。"}</div>`}
-    <div class="hint">任務以你的行動完成（內政/徵兵/出陣/外交）；逾限信任-8。每回合你可行動一次。</div>
+    ${isCaptured ? '<div class="hint">被俘期間不接新令；未完任務已作廢，不扣信任或功績。</div>' : s.tasks?.length ? s.tasks.map(t => renderCareerTask(s, po, t)).join("") : `<div class="hint">${isLord ? "君主無任務。" : "本回合無新令。"}</div>`}
+    <div class="hint">標示「個人進度」的任務只計本人貢獻；逾限信任-8。每回合你可行動一次。</div>
   </div>`;
 }
 
@@ -595,7 +724,7 @@ function renderOfficersPanel(s) {
   return `<div class="card"><h4>己方武將（${list.length}）</h4>
     <table class="tbl"><thead><tr>${th("name", "姓名")}${th("lead", "統")}${th("war", "武")}${th("int", "智")}${th("pol", "政")}${th("cha", "魅")}${th("loyalty", "忠")}${th("location", "駐地")}<th>職</th><th>官</th></tr></thead>
     <tbody>${sorted.map((o) => `<tr class="click" data-officer="${o.id}"><td>${esc(o.name)}${o.acted ? ' <span class="pill" style="color:#6b7a6e">已動</span>' : ""}${o.wounded > 0 ? ' <span class="pill" style="color:#f0a0a0">傷</span>' : ""}</td><td>${o.stats.lead}</td><td>${o.stats.war}</td><td>${o.stats.int}</td><td>${o.stats.pol}</td><td>${o.stats.cha}</td><td class="${o.loyalty > 70 ? "loyal-hi" : o.loyalty > 45 ? "loyal-mid" : "loyal-lo"}">${o.loyalty}</td><td>${esc(s.cities[o.location]?.name ?? "—")}</td><td>${o.position ? POSITIONS[o.position].name : "—"}</td><td>${o.office ? officeName(o.office, o.state) : "—"}</td></tr>`).join("")}</tbody></table>
-    <div class="hint" style="margin-top:8px">點姓名查看详情、褒賞、移動、任命。每將每回合可行動一次。</div>
+    <div class="hint" style="margin-top:8px">點姓名查看詳情。君主可褒賞、任命、移動；仕官只可移駐自己至相鄰己城。每將每回合可行動一次。</div>
   </div>`;
 }
 
@@ -666,6 +795,54 @@ function renderLogPanel(s) {
 }
 
 function wirePanel() {
+  wirePortraits(app);
+  app.querySelectorAll("[data-defect]").forEach((b) => b.addEventListener("click", () => {
+    const s = ui.state;
+    const officer = s.officers[s.playerOfficerId];
+    const home = s.cities[officer?.location];
+    if (!officer || officer.status !== "active" || !home || officer.acted || officer.wounded > 0) return;
+    const targets = home.adjacent.map((id) => s.cities[id]).filter((city) => city?.active && city.state && city.state !== officer.state && s.states[city.state]?.alive);
+    if (!targets.length) return;
+    const options = targets.map((city) => `<option value="${esc(city.id)}">${esc(city.name)}・${esc(s.states[city.state].name)}</option>`).join("");
+    const taskCount = (s.tasks ?? []).filter((task) => task.status === "active").length;
+    openModal("改投他國？", `<div class="field"><label>移駐並投效</label><select id="defect-city">${options}</select></div><p>此舉消耗本回合行動並把玩家控制轉至新國。官職、太守職位及${taskCount}項未完任務將解除；任務不扣信任或功績。忠誠改為 55，城池歸屬與國際關係不變。</p>`,
+      '<button class="btn" id="modal-cancel">返回</button><button class="btn btn-primary" id="confirm-defect">確認投效</button>');
+    document.querySelector("#confirm-defect").addEventListener("click", () => {
+      const cityId = document.querySelector("#defect-city").value;
+      const result = defectOfficer(s, cityId);
+      if (!result.ok) { toast(result.reason); return; }
+      ui.playerState = s.playerState;
+      ui.selectedCity = cityId;
+      saves.autosave(s);
+      closeModal();
+      render();
+      toast(`已改投${s.states[s.playerState].name}。`);
+    });
+  }));
+  app.querySelectorAll("[data-resign]").forEach((b) => b.addEventListener("click", () => {
+    const s = ui.state;
+    const officer = s.officers[s.playerOfficerId];
+    if (!officer || officer.status !== "active" || s.states[officer.state]?.ruler === officer.id) return;
+    const cityName = s.cities[officer.location]?.name ?? "當前城市";
+    const activeTasks = (s.tasks ?? []).filter((task) => task.status === "active").length;
+    openModal("辭官退隱？", `<p>${esc(officer.name)}將離開朝廷並退隱於${esc(cityName)}。</p><p>官職與太守職位將解除，${activeTasks}項未完任務作廢且不扣信任。城池歸屬不變，本局將以自願退隱結束。</p>`,
+      '<button class="btn" id="modal-cancel">返回</button><button class="btn btn-primary" id="confirm-resign">確認辭官</button>');
+    document.querySelector("#confirm-resign").addEventListener("click", () => {
+      closeModal();
+      const result = resignOfficer(s);
+      if (result.ok) { saves.autosave(s); ui.screen = "outcome"; render(); }
+      else toast(result.reason);
+    });
+  }));
+  app.querySelectorAll("[data-work]").forEach(b => b.addEventListener("click", () => {
+    const task = ui.state.tasks.find(t => t.id === b.dataset.work);
+    if (canDeclineTask(ui.state, task)) openDomestic(task.city, task.stat ?? "recruit");
+  }));
+  app.querySelectorAll("[data-transfer]").forEach((b) => b.addEventListener("click", () => {
+    const res = transferOfficer(ui.state, ui.state.playerOfficerId, b.dataset.transfer);
+    if (res.ok) { saves.autosave(ui.state); render(); toast("已移駐。"); }
+    else toast(res.reason);
+  }));
   app.querySelectorAll("[data-officer]").forEach((tr) => tr.addEventListener("click", () => openOfficer(tr.dataset.officer)));
   app.querySelectorAll("[data-sort]").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.sort;
@@ -880,9 +1057,9 @@ function openPersonnel(cityId) {
         ${[...free, ...captured].map((o) => `<button class="btn btn-sm" data-recruit="${o.id}">登用${esc(o.name)}</button>`).join("")}
       </div><div id="per-result"></div>
     </div>
-    <div class="card"><h4>任命太守</h4>
+    ${ui.state.states[ui.state.playerState]?.ruler === ui.state.playerOfficerId ? `<div class="card"><h4>任命太守</h4>
       <div class="cmd-row">${activeOfficersInCity(ui.state, cityId).map((o) => `<button class="btn btn-sm" data-gov="${o.id}">${esc(o.name)}（政${o.stats.pol}）</button>`).join("") || '<span class="hint">無武將。</span>'}</div>
-    </div>`;
+    </div>` : `<div class="hint">任命太守僅限君主。</div>`}`;
   openModal(`人事・${esc(c.name)}`, body, `<button class="btn" id="modal-cancel">關閉</button>`);
   ui.modal.wire = (el) => {
     el.querySelector("#modal-cancel").addEventListener("click", closeModal);
@@ -979,6 +1156,7 @@ function openOfficer(officerId) {
   const city = ui.state.cities[o.location];
   const rels = Object.values(ui.state.officers).filter((x) => x.id !== o.id && x.state === o.state && x.location === o.location).slice(0, 6);
   const body = `
+    <div class="officer-modal-profile">${portraitMarkup(o.id, o.name, "portrait-large")}<div><strong>${esc(o.name)}</strong><div class="hint">${o.state ? esc(stateName(o.state)) : "在野"}${o.office ? `・${esc(officeName(o.office, o.state))}` : ""}</div></div></div>
     <div class="kv"><span>所屬</span><span style="color:${stateColor(o.state)}">${o.state ? stateName(o.state) : "在野"}</span></div>
     <div class="kv"><span>駐地</span><span>${esc(city?.name ?? "—")}</span></div>
     <div class="kv"><span>年齡</span><span>${o.birth != null ? o.age + "（生於" + yearLabel(o.birth) + "）" : o.age + "（估算・待考）"}</span></div>
@@ -993,11 +1171,13 @@ function openOfficer(officerId) {
     </div>
     <div style="margin-top:10px">${o.traits.map((t) => `<span class="trait-tag" title="${esc(TRAITS[t]?.desc ?? "")}">${t}</span>`).join("") || '<span class="hint">無特技</span>'}</div>
     <div class="hint" style="margin-top:10px;line-height:1.8">${esc(o.bio)}</div>
-    ${mine && o.status === "active" && (ui.state.states[ui.state.playerState]?.ruler === ui.state.playerOfficerId || o.id === ui.state.playerOfficerId) ? `<div class="cmd-row" style="margin-top:12px">
+    ${mine && o.status === "active" && ui.state.states[ui.state.playerState]?.ruler === ui.state.playerOfficerId ? `<div class="cmd-row" style="margin-top:12px">
       <button class="btn btn-sm" id="off-reward">褒賞（3000金・忠+10）</button>
       <button class="btn btn-sm" id="off-transfer">移動</button>
       <button class="btn btn-sm" id="off-general">任將軍</button>
       <button class="btn btn-sm" id="off-advisor">任謀士</button>
+    </div>` : mine && o.status === "active" && o.id === ui.state.playerOfficerId ? `<div class="cmd-row" style="margin-top:12px">
+      <button class="btn btn-sm" id="off-transfer">移駐相鄰己城</button>
     </div>` : ""}
     ${mine && o.status === "active" && ui.state.states[o.state]?.ruler === ui.state.playerOfficerId && ui.state.states[o.state]?.ruler !== o.id ? `
     <div class="field" style="margin-top:10px"><label>朝廷官階（任官付金，全能力加成；君主不任官）</label>
@@ -1010,6 +1190,7 @@ function openOfficer(officerId) {
     <div id="off-result"></div>`;
   openModal(`${esc(o.name)}${o.status === "captured" ? "（被俘）" : o.status === "free" ? "（在野）" : ""}`, body, `<button class="btn" id="modal-cancel">關閉</button>`);
   ui.modal.wire = (el) => {
+    wirePortraits(el);
     el.querySelector("#modal-cancel").addEventListener("click", closeModal);
     el.querySelector("#off-reward")?.addEventListener("click", () => {
       const res = reward(ui.state, officerId, 3000);
@@ -1025,9 +1206,22 @@ function openOfficer(officerId) {
       else el.querySelector("#off-result").innerHTML = `<div class="result-msg no">${esc(res.reason)}</div>`;
     });
     el.querySelector("#off-dismiss")?.addEventListener("click", () => {
-      const res = dismissOffice(ui.state, officerId);
-      if (res.ok) { closeModal(); render(); toast("已罷官。"); }
-      else el.querySelector("#off-result").innerHTML = `<div class="result-msg no">${esc(res.reason)}</div>`;
+      const target = ui.state.officers[officerId];
+      const names = { lead: "統率", war: "武力", int: "智力", pol: "政治", cha: "魅力" };
+      const changes = Object.keys(names).map((key) => {
+        const before = target.stats[key];
+        const after = target.baseStats?.[key] ?? before;
+        return before === after ? "" : `<li>${names[key]} ${before} → ${after}</li>`;
+      }).filter(Boolean).join("") || "<li>能力值不變（目前已達上限）。</li>";
+      const title = officeName(target.office, target.state);
+      openModal("確認罷免官職？", `<p>${esc(target.name)}將卸任${esc(title)}，名額隨即釋出。</p><p>能力變化：</p><ul>${changes}</ul><p>忠誠、信任、功績及職位不變。</p>`,
+        '<button class="btn" id="modal-cancel">保留官職</button><button class="btn btn-primary" id="confirm-dismiss">確認罷免</button>');
+      document.querySelector("#confirm-dismiss").addEventListener("click", () => {
+        const res = dismissOffice(ui.state, officerId);
+        closeModal();
+        if (res.ok) { render(); toast("已罷官。"); }
+        else toast(res.reason);
+      });
     });
   };
   renderModal();
@@ -1035,7 +1229,11 @@ function openOfficer(officerId) {
 
 function openTransfer(officerId) {
   const o = ui.state.officers[officerId];
+  if (!o || o.status !== "active") { toast("武將不在職。"); return; }
+  if (o.acted) { toast("本回合已行動。"); return; }
+  if (o.wounded > 0) { toast(`${o.name}傷病未癒。`); return; }
   const from = ui.state.cities[o.location];
+  if (!from || !from.officers.includes(officerId)) { toast("武將不在城中。"); return; }
   const targets = from.adjacent.map((id) => ui.state.cities[id]).filter((n) => n?.active && n.state === o.state);
   if (!targets.length) { toast("無相鄰己方城市可移動。"); return; }
   const body = `<div class="field"><label>移駐至</label><select id="tf-target">${targets.map((n) => `<option value="${n.id}">${esc(n.name)}</option>`).join("")}</select></div>`;
@@ -1054,8 +1252,8 @@ function openTransfer(officerId) {
 function openSaveLoad(mode) {
   const list = saves.list();
   const body = `<div class="hint" style="margin-bottom:12px">${mode === "save" ? "選擇存檔位（保存完整 Game State 於本瀏覽器 localStorage）。" : "選擇存檔讀取。"}</div>
-    ${list.map((s) => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px">
-      <div><b>${{ slot1: "存檔一", slot2: "存檔二", slot3: "存檔三", auto: "自動存檔" }[s.slot]}</b><div class="hint">${s.meta ? esc(s.meta.name) + "・第" + s.meta.turn + "回合・" + yearLabel(s.meta.year) + MONTH_LABELS[s.meta.month - 1] : "空"}</div></div>
+    ${list.map((s) => `<div class="card save-slot-row">
+      <div class="save-slot-meta"><b>${s.slot === "auto" ? "自動存檔" : `手動存檔 ${Number(s.slot.slice(4))}`}</b><div class="hint">${s.meta ? esc(s.meta.name) + "・第" + s.meta.turn + "回合・" + yearLabel(s.meta.year) + MONTH_LABELS[s.meta.month - 1] : "空"}</div></div>
       <div class="cmd-row" style="margin:0">
         ${mode === "save" && s.slot !== "auto" ? `<button class="btn btn-sm btn-primary" data-save="${s.slot}">保存</button>` : ""}
         ${s.exists ? `<button class="btn btn-sm" data-load="${s.slot}">讀取</button><button class="btn btn-sm btn-danger" data-del="${s.slot}">刪</button>` : ""}
@@ -1067,7 +1265,7 @@ function openSaveLoad(mode) {
     el.querySelector("#modal-cancel").addEventListener("click", closeModal);
     el.querySelectorAll("[data-save]").forEach((b) => b.addEventListener("click", () => { saves.save(b.dataset.save, ui.state); closeModal(); render(); toast("已保存。"); }));
     el.querySelectorAll("[data-load]").forEach((b) => b.addEventListener("click", () => {
-      try { ui.state = saves.load(b.dataset.load); ui.playerState = ui.state.playerState; ui.screen = "game"; ui.selectedCity = citiesOf(ui.state, ui.playerState)[0]?.id; closeModal(); render(); toast("已讀取。"); }
+      try { ui.state = saves.load(b.dataset.load); ui.playerState = ui.state.playerState; ui.screen = ui.state.outcome ? "outcome" : "game"; ui.selectedCity = citiesOf(ui.state, ui.playerState)[0]?.id; closeModal(); render(); toast("已讀取。"); }
       catch (e) { toast(e.message); }
     }));
     el.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { saves.delete(b.dataset.del); openSaveLoad(mode); }));
@@ -1079,7 +1277,7 @@ function openSaveLoad(mode) {
     el.querySelector("#sl-file").addEventListener("change", (e) => {
       const file = e.target.files[0]; if (!file) return;
       const reader = new FileReader();
-      reader.onload = () => { try { const { deserialize } = saveRef; ui.state = deserialize(reader.result); ui.playerState = ui.state.playerState; ui.screen = "game"; closeModal(); render(); toast("已匯入。"); } catch (err) { toast(err.message); } };
+      reader.onload = () => { try { const { deserialize } = saveRef; ui.state = deserialize(reader.result); ui.playerState = ui.state.playerState; ui.screen = ui.state.outcome ? "outcome" : "game"; closeModal(); render(); toast("已匯入。"); } catch (err) { toast(err.message); } };
       reader.readAsText(file);
     });
   };
@@ -1090,7 +1288,7 @@ function openHelp() {
   const body = `
     <div class="hint" style="line-height:2">
       <b style="color:var(--bronze2)">遊戲目標</b>：統一天下（佔領所有城市）。失去所有城市則敗亡。<br>
-      <b style="color:var(--bronze2)">仕官視角 C1</b>：開局可擇任一武將（預設君主）。非君主=仕官循環：主公之國由AI運行、每回合下任務（限期6回合），完成立功+信任、逾限-信任；功績自動拜官；你每回合行動一次（內政/徵兵/出陣/外交皆以你名義）；身死或被俘=仕途終結。君主視角則照舊統國。<br>
+      <b style="color:var(--bronze2)">仕官視角 C1</b>：開局可擇任一武將（預設君主）。非君主=仕官循環：主公之國由AI運行、每回合下任務（限期6回合），完成立功+信任、逾限-信任；功績自動拜官；你每回合行動一次（內政/徵兵/出陣/外交皆以你名義）；可移駐相鄰己城、辭官退隱或投效鄰國。被俘可待原城收復或三回合後返國，身死則仕途終結。褒賞與任官只限君主。君主視角則照舊統國。<br>
       <b style="color:var(--bronze2)">回合</b>：每回合＝一月。你行動後按「結束回合」，AI 諸侯行動、事件觸發、收支結算，然後行軍抵達／戰鬥。<br>
       <b style="color:var(--bronze2)">內政</b>：每將每回合行動一次。開墾／商業／城防／治安／訓練／徵兵／賑濟，真正影響 Game State。<b>徵兵上限＝人口×20%</b>（只限新增徵兵；駐兵可高於此，如歷史常備軍、增援、俘虜併入）。<br>
       <b style="color:var(--bronze2)">兵種</b>：步兵／騎兵／弩兵／車兵／水軍／銳士，各有攻擊力、防備力、成本與地形加成。徵兵時選兵種；戰鬥傷害按全軍兵種組成加權計算（騎兵平原強、弩兵守關強、車兵春秋平原強、水軍水鄉強）。<b>特殊兵種（只限該國徵募）</b>：周「近」評9（近衛）、秦「胡」評6（胡騎）／「射」評7（射士）、趙「胡」評6、韓魏齊「戈」評5（戈戟）、楚「卒」評6（楚卒）。<br>
@@ -1427,10 +1625,11 @@ function showTurnReport() {
 function renderOutcome() {
   const s = ui.state;
   const win = s.outcome?.result === "victory";
+  const resigned = s.outcome?.result === "resigned";
   const totals = stateTotals(s, s.playerState);
-  app.innerHTML = `<div class="outcome-screen ${win ? "victory" : "defeat"}">
+  app.innerHTML = `<div class="outcome-screen ${win ? "victory" : resigned ? "voluntary" : "defeat"}">
     <div>
-      <h1>${win ? "一統天下" : "社稷傾覆"}</h1>
+      <h1>${win ? "一統天下" : resigned ? "辭官歸隱" : "社稷傾覆"}</h1>
       <p>${esc(s.outcome?.text ?? "")}</p>
       <p>${stateName(s.playerState)}・${esc(SCENARIO_BY_ID[s.scenarioId].name)}・第${s.turn}回合・${yearLabel(s.year)}。存城${totals.cities}，兵${fmt(totals.troops)}。</p>
       <div class="cmd-row" style="justify-content:center"><button class="btn btn-primary" id="oc-new">再玩一局</button><button class="btn" id="oc-title">主選單</button></div>

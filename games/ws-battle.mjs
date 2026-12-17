@@ -24,6 +24,17 @@ export const DEFEND_TACTICS = {
   charge: { name: "突擊", en: "Charge", desc: "精銳突襲，高風險。" },
 };
 
+function markCaptured(state, officer, captorState, prisonCityId, loyaltyPenalty = 20) {
+  officer.status = "captured";
+  officer.capturedBy = captorState;
+  officer.loyalty = clamp(officer.loyalty - loyaltyPenalty, 0, 100);
+  if (officer.id === state.playerOfficerId) {
+    officer.capturedAtTurn = state.turn;
+    officer.capturedCityId = prisonCityId ?? null;
+    if (prisonCityId && state.cities[prisonCityId]) officer.location = prisonCityId;
+  }
+}
+
 const WEATHERS = [
   { id: "clear", name: "晴", fire: 1.0, charge: 1.0 },
   { id: "rain", name: "雨", fire: 0.4, charge: 0.85 },
@@ -278,7 +289,9 @@ export function finalizeBattle(state, battle) {
       log(state, `${state.officers[army.commander]?.name ?? "攻軍"}野戰撤退。`, "battle");
       cont(battle.defArmy);
     } else {
-      for (const id of loser.officers) { const o = state.officers[id]; if (o && o.status === "active") { o.status = "captured"; o.capturedBy = winner.state; o.loyalty = clamp(o.loyalty - 20, 0, 100); } }
+      const captorCities = citiesOf(state, winner.state);
+      const prison = captorCities.find((c) => c.tier === "capital") ?? captorCities[0];
+      for (const id of loser.officers) { const o = state.officers[id]; if (o && o.status === "active") markCaptured(state, o, winner.state, prison?.id); }
       state.armies = state.armies.filter((x) => x.id !== loser.id);
       log(state, `${state.officers[winner.commander]?.name ?? "軍"}野戰勝，${state.officers[loser.commander]?.name ?? "敵"}軍潰散被俘。`, "battle");
       cont(winner);
@@ -300,7 +313,7 @@ export function finalizeBattle(state, battle) {
     // defender officers captured
     for (const id of [...city.officers]) {
       const o = state.officers[id];
-      if (o && o.status === "active") { o.status = "captured"; o.capturedBy = attackerState; o.loyalty = clamp(o.loyalty - 20, 0, 100); }
+      if (o && o.status === "active") markCaptured(state, o, attackerState, city.id);
     }
     city.officers = [];
     // attacker officers garrison
@@ -335,7 +348,7 @@ export function finalizeBattle(state, battle) {
       }
       log(state, `${state.officers[army.commander]?.name ?? "攻軍"}${result === "defender" ? "潰敗" : "撤退"}，退守${fallback.name}，餘${round(army.troops)}兵。`, "battle");
     } else {
-      for (const id of army.officers) { const o = state.officers[id]; if (o) { o.status = "captured"; o.capturedBy = city.state; } }
+      for (const id of army.officers) { const o = state.officers[id]; if (o) markCaptured(state, o, city.state, city.id); }
       log(state, `攻軍無歸路，將士被俘。`, "battle");
     }
   }

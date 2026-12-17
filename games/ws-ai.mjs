@@ -264,6 +264,7 @@ export function runAiTurn(state, key, api) {
 function aiDiplomacy(state, key, api) {
   const actions = [];
   const st = state.states[key];
+  const pers = personality(state, key);
   const others = Object.values(state.states).filter((s) => s.alive && s.key !== key);
   if (!others.length) return actions;
   const dipOfficer = officersOf(state, key).filter((o) => !o.acted && o.stats.cha > 60 && o.id !== state.playerOfficerId).sort((a, b) => b.stats.cha - a.stats.cha)[0];
@@ -274,12 +275,14 @@ function aiDiplomacy(state, key, api) {
   const strongest = threats[0];
   // improve relations with a non-hostile strong state, or gift to avoid war
   const target = threats.find((x) => x.rel < 20 && x.rel > -50) ?? strongest;
-  if (target && chance(state, 0.4)) {
+  const giftChance = clamp(0.4 * pers.diplomacy, 0, 1);
+  const allianceChance = clamp(0.3 * pers.diplomacy, 0, 1);
+  if (target && chance(state, giftChance)) {
     const res = api.diplomacy("gift", key, target.s.key, dipOfficer.id, { amount: 3000 });
     if (res?.ok) { actions.push(`${st.name}：贈禮${target.s.name}`); dipOfficer.acted = true; }
   }
   // ally against strongest if weak
-  if (strongest && strongest.power > totals(state, key).troops * 1.4 && chance(state, 0.3)) {
+  if (strongest && strongest.power > totals(state, key).troops * 1.4 && chance(state, allianceChance)) {
     const ally = threats.find((x) => x.s.key !== strongest.s.key && x.rel > -20);
     if (ally) {
       const res = api.diplomacy("alliance", key, ally.s.key, dipOfficer.id, {});

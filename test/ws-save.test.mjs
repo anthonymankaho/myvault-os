@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createGame, endTurn } from "../games/ws-engine.mjs";
-import { SaveManager, memoryAdapter, serialize, deserialize, validate } from "../games/ws-save.mjs";
+import { SaveManager, SLOT_KEYS, memoryAdapter, serialize, deserialize, validate } from "../games/ws-save.mjs";
 
 test("SaveManager save/list/load/delete round-trip", () => {
   const mgr = new SaveManager(memoryAdapter());
@@ -25,6 +25,27 @@ test("autosave writes the auto slot", () => {
   mgr.autosave(state);
   assert.ok(mgr.list().find((s) => s.slot === "auto").exists);
   assert.equal(mgr.load("auto").playerState, "wei");
+});
+
+test("nine manual slots preserve legacy keys and stay independent from autosave", () => {
+  assert.deepEqual(SLOT_KEYS, ["slot1", "slot2", "slot3", "slot4", "slot5", "slot6", "slot7", "slot8", "slot9", "auto"]);
+  const mgr = new SaveManager(memoryAdapter());
+  const oldSave = createGame("changping", "qin", "normal", 101);
+  mgr.save("slot1", oldSave, "Existing slot one");
+  const laterSave = createGame("poqi", "yan", "normal", 909);
+  mgr.save("slot9", laterSave, "Ninth slot");
+  mgr.autosave(createGame("shangyang", "qin", "normal", 404));
+
+  const list = mgr.list();
+  assert.equal(list.length, 10);
+  assert.equal(list.find((entry) => entry.slot === "slot1").meta.name, "Existing slot one");
+  assert.equal(list.find((entry) => entry.slot === "slot9").meta.name, "Ninth slot");
+  assert.equal(mgr.load("slot1").seed, 101);
+  assert.equal(mgr.load("slot9").seed, 909);
+  assert.equal(mgr.load("auto").scenarioId, "shangyang");
+  mgr.delete("slot9");
+  assert.equal(mgr.list().find((entry) => entry.slot === "slot9").exists, false);
+  assert.equal(mgr.load("slot1").seed, 101);
 });
 
 test("deserialize rejects corrupted JSON", () => {

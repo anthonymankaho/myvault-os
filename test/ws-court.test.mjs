@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RANKS, RANK_ORDER, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, INITIAL_RANKS } from "../games/ws-court.mjs";
+import { RANKS, RANK_ORDER, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, INITIAL_RANKS, careerProspect } from "../games/ws-court.mjs";
 
 test("affinityOf maps internal relation value to 0-100", () => {
   assert.equal(affinityOf({ value: -100 }), 0);
@@ -44,6 +44,38 @@ test("OFFICES: 10 grades, bonuses 10 down to 1, slots and fees", () => {
   assert.equal(OFFICE_BY_KEY.shangdafu.slots, null);
   assert.equal(OFFICE_BY_KEY.chancellor.fee, 5000);
   assert.equal(OFFICE_BY_KEY.langzhong.fee, 1000);
+});
+
+test("career prospect shows merit gap, open promotion and named rivals for a full slot", () => {
+  const s = createGame("changping", "qin", "normal", 99, "baiqi");
+  const po = s.officers.baiqi;
+  po.office = "langzhong";
+  po.merit = 40;
+  let prospect = careerProspect(s);
+  assert.equal(prospect.status, "earning");
+  assert.equal(prospect.office, "xiadafu");
+  assert.equal(prospect.remaining, 60);
+
+  po.merit = 100;
+  prospect = careerProspect(s);
+  assert.equal(prospect.status, "ready");
+  assert.equal(prospect.office, "xiadafu");
+  assert.equal(prospect.required, 100);
+
+  po.office = "wudafu";
+  po.merit = 1000;
+  const peers = officersOf(s, "qin").filter((o) => o.id !== po.id && o.id !== s.states.qin.ruler).slice(0, OFFICE_BY_KEY.qing.slots);
+  assert.equal(peers.length, OFFICE_BY_KEY.qing.slots);
+  peers.forEach((o) => { o.office = "qing"; });
+  prospect = careerProspect(s);
+  assert.equal(prospect.status, "blocked");
+  assert.equal(prospect.office, "qing");
+  assert.deepEqual(prospect.incumbents.map((o) => o.name), peers.map((o) => o.name));
+
+  peers[0].office = null;
+  prospect = careerProspect(s);
+  assert.equal(prospect.status, "ready");
+  assert.equal(prospect.office, "qing");
 });
 
 test("officeName: Chu chancellor displays as 令尹", () => {

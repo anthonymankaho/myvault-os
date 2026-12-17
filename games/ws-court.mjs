@@ -63,7 +63,7 @@ export function tierOf(affinity) {
 // incremental, so dismissal restores exact base values even at the 100 cap.
 // ---------------------------------------------------------------------------
 import { clamp, chance } from "./ws-util.mjs";
-import { log, citiesOf, officersOf, stateTotals } from "./ws-engine.mjs";
+import { log, citiesOf, officersOf, stateTotals, troopCap, TROOP_POP_RATIO } from "./ws-engine.mjs";
 
 const capitalOf = (state, key) => citiesOf(state, key).find((c) => c.tier === "capital") ?? citiesOf(state, key)[0];
 
@@ -303,22 +303,50 @@ export const MERIT_GRADES = [
   ["generalissimo", 2500], ["chancellor", 3200],
 ];
 
+export function careerProspect(state, officerId = state.playerOfficerId) {
+  const officer = state.officers[officerId];
+  if (!officer || officer.status !== "active" || !officer.state || state.states[officer.state]?.ruler === officerId) {
+    return { status: "none", office: null, required: null, remaining: 0, incumbents: [] };
+  }
+  const current = MERIT_GRADES.findIndex(([key]) => key === officer.office);
+  const earned = MERIT_GRADES.reduce((best, [, threshold], index) => officer.merit >= threshold ? index : best, -1);
+  let blocked = null;
+  for (let index = earned; index > current; index--) {
+    const [key, required] = MERIT_GRADES[index];
+    const spec = OFFICE_BY_KEY[key];
+    const incumbents = officersOf(state, officer.state).filter((candidate) => candidate.office === key);
+    if (spec.slots == null || incumbents.length < spec.slots) {
+      return { status: "ready", office: key, required, remaining: 0, incumbents };
+    }
+    if (!blocked) blocked = { status: "blocked", office: key, required, remaining: 0, incumbents };
+  }
+  if (blocked) return blocked;
+  const nextIndex = current + 1;
+  if (nextIndex >= MERIT_GRADES.length) return { status: "max", office: null, required: null, remaining: 0, incumbents: [] };
+  const [office, required] = MERIT_GRADES[nextIndex];
+  const incumbents = officersOf(state, officer.state).filter((candidate) => candidate.office === office);
+  return { status: "earning", office, required, remaining: Math.max(0, required - officer.merit), incumbents };
+}
+
 export function issueTasks(state) {
   const key = state.playerState;
   const po = state.officers[state.playerOfficerId];
-  if (!po || state.states[key]?.ruler === state.playerOfficerId) return; // you are the lord
+  if (!po || po.status !== "active" || po.state !== key || state.states[key]?.ruler === state.playerOfficerId) return; // no serving officer or you are the lord
   state.tasks ??= [];
   const active = state.tasks.filter((t) => t.status === "active");
   const cities = citiesOf(state, key);
   if (!cities.length) return;
   const cands = [];
-  const weak = [...cities].sort((a, b) => Math.min(a.agriculture, a.commerce, a.order) - Math.min(b.agriculture, b.commerce, b.order))[0];
+  const home = cities.find(c => c.id === po.location);
+  const nearby = home ? [home, ...cities.filter(c => home.adjacent.includes(c.id))] : [];
+  const weak = nearby.find(c => Math.min(c.agriculture, c.commerce, c.order) < 75);
   if (weak) {
     const stat = ["agriculture", "commerce", "order"].sort((a, b) => weak[a] - weak[b])[0];
-    if (weak[stat] < 75) cands.push({ type: "develop", city: weak.id, stat, baseline: weak[stat] });
+    if (weak[stat] < 75) cands.push({ type: "develop", city: weak.id, stat, baseline: weak[stat], personal: 0 });
   }
-  const short = cities.find((c) => c.troops < 15000);
-  if (short) cands.push({ type: "recruit", city: short.id, amount: 5000, baseline: short.troops });
+  const short = nearby.find(c => c.troops < 15000 &&
+    troopCap(c) - c.troops >= 5000 * (1 + 0.5 * TROOP_POP_RATIO));
+  if (short) cands.push({ type: "recruit", city: short.id, amount: 5000, baseline: short.troops, personal: 0 });
   for (const c of cities) {
     const foe = c.adjacent.map((id) => state.cities[id]).find((n) => n?.active && n.state && n.state !== key && n.troops < c.troops * 0.6);
     if (foe) { cands.push({ type: "attack", target: foe.id, baseline: 0 }); break; }
@@ -348,7 +376,17 @@ export function taskDesc(state, t) {
   return `修好於${state.states[t.to]?.name ?? t.to}（好感+15）`;
 }
 
+export function creditDomestic(state, cityId, action, gain) {
+  for (const t of state.tasks ?? []) {
+    if (t.personal == null || t.status !== "active" || t.city !== cityId || state.turn > t.deadline) continue;
+    if (t.type === "develop" && t.stat === action) t.personal = Math.min(8, t.personal + gain);
+    if (t.type === "recruit" && action === "recruit") t.personal = Math.min(t.amount, t.personal + gain);
+  }
+}
+
 export function taskProgress(state, t) {
+  // Existing v3 orders have no counter: retain their original city-based progress.
+  if (t.personal != null) return t.personal / (t.type === "develop" ? 8 : t.amount);
   if (t.type === "develop") return clamp((state.cities[t.city]?.[t.stat] ?? 0) - t.baseline, 0, 8) / 8;
   if (t.type === "recruit") return clamp((state.cities[t.city]?.troops ?? 0) - t.baseline, 0, t.amount) / t.amount;
   if (t.type === "attack") return state.cities[t.target]?.state === state.playerState ? 1 : 0;
@@ -386,6 +424,10 @@ export function resolveTasks(state) {
       po.merit += t.merit;
       po.trust = clamp(po.trust + 6, 0, 100);
       log(state, `任務成：${taskDesc(state, t)}。功+${t.merit}、信任+6。`, "personnel");
+    } else if (t.personal != null && t.type === "develop" && state.turn <= t.deadline &&
+               state.cities[t.city]?.[t.stat] + 8 - t.personal > 100) {
+      t.status = "cancelled";
+      log(state, `城政已近上限，免令：${taskDesc(state, t)}。信任不變。`, "personnel");
     } else if (state.turn > t.deadline) {
       t.status = "failed";
       po.trust = clamp(po.trust - 8, 0, 100);

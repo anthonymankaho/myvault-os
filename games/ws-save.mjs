@@ -7,7 +7,7 @@ import { GAME_VERSION } from "./ws-data.mjs";
 import { SCENARIO_BY_ID } from "./ws-scenarios.mjs";
 
 export const SAVE_VERSION = GAME_VERSION;
-export const SLOT_KEYS = ["slot1", "slot2", "slot3", "auto"];
+export const SLOT_KEYS = ["slot1", "slot2", "slot3", "slot4", "slot5", "slot6", "slot7", "slot8", "slot9", "auto"];
 const PREFIX = "ws_save_";
 const META_PREFIX = "ws_meta_";
 
