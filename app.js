@@ -1153,7 +1153,7 @@ const ACCOUNTING_BRANCHES = [
     key: "MEYER",
     title: "MEYER",
     subtitle: "Group companies 集團公司 — MPL · GPL · EIC · IDEAL · MCL",
-    note: "Owner & team open these directly with GitHub access. 管理員與團隊以 GitHub 權限直接開啟。",
+    note: "Owner opens these directly with GitHub access; team members use the Auditor & Team Portal (access code + personal sign-in, no GitHub). 管理員以 GitHub 權限直接開啟；團隊成員使用 Auditor & Team Portal（存取碼＋個人登入，無需 GitHub）。",
   },
   {
     key: "SAL",
@@ -1324,8 +1324,8 @@ function renderAccounting() {
         <path d="M32 18v24M22 26l10-8 10 8M20 34h8l-4 8h-8zM36 34h8l4 8h-8z" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <span class="accounting-auditor-copy">
-        <strong>Auditor Access Portal <span lang="zh-Hant">審計員入口</span></strong>
-        <small>Independent read-only entry for the external auditor. One-way link — the portal shows nothing else from this workspace. <span lang="zh-Hant">獨立唯讀入口，單向連結——入口不會顯示此工作區的其他內容。</span></small>
+        <strong>Auditor &amp; Team Portal <span lang="zh-Hant">審計員與團隊入口</span></strong>
+        <small>Independent entry for the external auditor and team members: access code, then personal sign-in — no GitHub needed. One-way link — the portal shows nothing else from this workspace. <span lang="zh-Hant">獨立入口，供外聘審計員及團隊成員使用：存取碼＋個人登入——無需 GitHub。單向連結——入口不會顯示此工作區的其他內容。</span></small>
       </span>
       <span class="accounting-auditor-arrow" aria-hidden="true">↗</span>
     </a>`;
@@ -1335,7 +1335,7 @@ function renderAccounting() {
       <div class="accounting-admin-head">
         <p class="eyebrow">OWNER CONSOLE · 管理員</p>
         <h2>Access codes 存取碼</h2>
-        <p>Per-company codes for the Auditor Access Portal (MPL · GPL · EIC · IDEAL · MCL) and the standalone SAL and MINGS websites (each a different owner, with no MyVault access). Set or replace a code here; press <strong>Show code</strong> to see the current one (owner only). <span lang="zh-Hant">各公司代碼：MPL／GPL／EIC／IDEAL／MCL 用於 Auditor Access Portal（審計員入口）；SAL 與 MINGS 均使用獨立存取碼，業主不需 MyVault 權限。在此設定或取代；按「Show code 顯示」查看目前代碼（只限管理員）。</span></p>
+        <p>Per-company codes for the Auditor &amp; Team Portal (MPL · GPL · EIC · IDEAL · MCL) and the standalone SAL and MINGS websites (each a different owner, with no MyVault access). Set or replace a code here; press <strong>Show code</strong> to see the current one (owner only). <span lang="zh-Hant">各公司代碼：MPL／GPL／EIC／IDEAL／MCL 用於 Auditor &amp; Team Portal（審計員與團隊入口）；SAL 與 MINGS 均使用獨立存取碼，業主不需 MyVault 權限。在此設定或取代；按「Show code 顯示」查看目前代碼（只限管理員）。</span></p>
       </div>
       <div class="accounting-admin-rows">
         ${ACCOUNTING_COMPANIES.map(
@@ -1358,9 +1358,9 @@ function renderAccounting() {
   const auditorSection = `
     <section class="accounting-auditor" aria-label="Auditor access">
       <div class="accounting-auditor-head">
-        <p class="eyebrow">AUDITOR ACCESS · 審計員入口</p>
-        <h2>Third-party review <span lang="zh-Hant">第三方審計</span></h2>
-        <p>Auditors unlock each system at the independent portal with a per-company code — read-only sessions, zero MyVault content, and no link back. You manage the codes below; the owner and team never need one. <span lang="zh-Hant">審計員以各公司代碼於獨立入口開啟系統——唯讀工作階段、不含任何 MyVault 內容、不會反向連結。代碼由你在此管理；管理員與團隊無需代碼。</span></p>
+        <p class="eyebrow">AUDITOR &amp; TEAM ACCESS · 審計員與團隊入口</p>
+        <h2>Portal access <span lang="zh-Hant">入口存取</span></h2>
+        <p>Auditors and team members unlock each system at the independent portal with a per-company code, then sign in with their own credentials (AUDITOR, or their team name) — zero MyVault content, no link back, no GitHub needed. You manage the codes below. <span lang="zh-Hant">審計員及團隊成員以各公司代碼於獨立入口開啟系統，再以自己嘅憑證登入（AUDITOR 或團隊名稱）——不含任何 MyVault 內容、不會反向連結、無需 GitHub。代碼由你在此管理。</span></p>
       </div>
       ${auditorLink}
       ${codeConsole}
@@ -1409,7 +1409,7 @@ function renderAccounting() {
       </div>
       ${uploadPanel}
       ${auditorSection}
-      <p class="game-library-note">Owner &amp; team: sign in with GitHub — each system checks that your account can read its private repository, then loads directly. Auditors: use the Auditor Access Portal above with the code set in the Owner Console. Company data never sits in this public site, and nothing here changes your synced vault records. <span lang="zh-Hant">管理員與團隊：以 GitHub 登入後直接開啟。審計員：使用上方 Auditor Access Portal（審計員入口）及管理員設定的代碼。公司數據從不存放於此公開網站，此頁亦不會改動已同步的 vault 記錄。</span></p>
+      <p class="game-library-note">Owner: sign in with GitHub — each system checks that your account can read its private repository, then loads directly. Auditors &amp; team: use the Auditor &amp; Team Portal above with the code set in the Owner Console, then sign in with your own credentials. Company data never sits on this public site, and nothing here changes your synced vault records. <span lang="zh-Hant">管理員：以 GitHub 登入後直接開啟。審計員及團隊：使用上方 Auditor &amp; Team Portal（審計員與團隊入口）及管理員設定的代碼，再以自己嘅憑證登入。公司數據從不存放於此公開網站，此頁亦不會改動已同步的 vault 記錄。</span></p>
     </section>`;
   const area = viewContainer.querySelector("#accounting-play-area");
   const frame = viewContainer.querySelector("#accounting-frame");
