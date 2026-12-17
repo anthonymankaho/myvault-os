@@ -23,6 +23,52 @@ function request(method, params, { token = MCP, id = 1 } = {}) {
 		body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
 	});
 }
+const HR_ENV = { ...ENV, HKHRC_EMAIL: 'person@example.com', HKHRC_PASSWORD: 'pw-do-not-leak' };
+const TINY_JPEG_B64 = btoa(String.fromCharCode(...Uint8Array.from([
+	0xff, 0xd8,
+	0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
+	0xff, 0xd9,
+])));
+function tmsHarness(row, updateResponse) {
+	const seen = [];
+	const fetchMock = vi.fn(async (url, options = {}) => {
+		const target = String(url);
+		const method = options.method || 'GET';
+		const entry = { target, method, body: '' };
+		if (options.body instanceof URLSearchParams) entry.body = options.body.toString();
+		else if (typeof options.body === 'string') entry.body = options.body;
+		else if (options.body && typeof options.body.get === 'function') {
+			const file = options.body.get('files');
+			entry.fileName = file && file.name;
+			entry.clnDt = options.body.get('ClnDt');
+			entry.emp = options.body.get('EmpNbr');
+			if (file && file.arrayBuffer) {
+				const bytes = new Uint8Array(await file.arrayBuffer());
+				entry.pdf = String.fromCharCode(...bytes.slice(0, 5)) === '%PDF-';
+			}
+		}
+		seen.push(entry);
+		if (target.includes('/Identity/Account/Login') && method !== 'POST') {
+			return new Response('<input name="__RequestVerificationToken" type="hidden" value="token-123" />', { status: 200 });
+		}
+		if (method === 'POST' && target.includes('/Identity/Account/Login')) {
+			return new Response(null, { status: 302, headers: { location: '/hkhrc' } });
+		}
+		if (target.includes('GetTMSRedirectUrl')) return Response.json({ url: 'https://apps.meyer-mhk.com/tms/Account/signinwithtoken' });
+		if (target.includes('ReadCal')) return Response.json([row]);
+		if (target.includes('UpdateCal')) return updateResponse || Response.json({});
+		if (target.includes('SaveFile')) return new Response('ok', { status: 200 });
+		if (target.includes('/TMS/ADJEMPCLN/')) return new Response('<input id="EMPNBR_M10" value="M0097" />', { status: 200 });
+		return new Response('<html><title>Home page - HRC</title></html>', { status: 200 });
+	});
+	return { seen, fetchMock };
+}
+async function revise(args) {
+	const response = await worker.fetch(request('tools/call', { name: 'hkhrc_revise_time', arguments: args }), HR_ENV);
+	const body = await response.json();
+	const text = body.result.content[0].text;
+	return { body, text, payload: body.result.isError ? null : JSON.parse(text) };
+}
 function githubFile(body = vault(), sha = 'sha-1') {
 	return Response.json({ sha, content: encode(body), encoding: 'base64' });
 }
@@ -41,8 +87,14 @@ describe('MyVault MCP', () => {
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(githubFile()));
 		const listed = await worker.fetch(request('tools/list'), ENV);
 		expect(listed.status).toBe(200);
-		const names = (await listed.json()).result.tools.map((tool) => tool.name);
+		const tools = (await listed.json()).result.tools;
+		const names = tools.map((tool) => tool.name);
 		expect(names).toEqual(['list_monthly_tasks', 'complete_monthly_task', 'reopen_monthly_task', 'hkhrc_login', 'hkhrc_clock_day', 'hkhrc_revise_time', 'hkhrc_claim_choices', 'hkhrc_medical_claim', 'hkhrc_get_page']);
+		const revise = tools.find((tool) => tool.name === 'hkhrc_revise_time');
+		expect(revise.inputSchema.required).toEqual(['date']);
+		expect(revise.inputSchema.properties.in_time.description).toContain('FT1');
+		expect(revise.inputSchema.properties.out_time.description).toContain('FT6');
+		expect(revise.description).toContain('in_time and out_time');
 		const response = await worker.fetch(request('tools/call', { name: 'list_monthly_tasks', arguments: { scope: 'open', query: 'exchange' } }), ENV);
 		const payload = JSON.parse((await response.json()).result.content[0].text);
 		expect(payload.count).toBe(2);
@@ -196,7 +248,8 @@ describe('MyVault MCP', () => {
 				return Response.json({ url: 'https://apps.meyer-mhk.com/tms/Account/signinwithtoken' });
 			}
 			if (target.includes('ReadCal')) {
-				return Response.json([{ TaskID: 7, ClnDt: `/Date(${dayMs})/`, In: '09:00', Out: '', PT1: null, FT1: null, PT2: null, FT2: null, ST1: null, ST2: null }]);
+				const outMs = hkDateTimeMs('2026-12-02', '18:00');
+				return Response.json([{ TaskID: 7, ClnDt: `/Date(${dayMs})/`, In: '09:00', Out: '', PT1: null, FT1: null, FT6: `/Date(${outMs})/`, PT2: null, FT2: null, ST1: null, ST2: null }]);
 			}
 			if (target.includes('/TMS/ADJEMPCLN/')) {
 				return new Response('<input id="EMPNBR_M10" value="M0097" />', { status: 200 });
@@ -216,6 +269,10 @@ describe('MyVault MCP', () => {
 		expect(payload.saved).toBe(false);
 		expect(payload.needsConfirmation).toBe(true);
 		expect(payload.proposed.finalIn).toBe('09:05');
+		expect(payload.proposed.finalOut).toBe('18:00');
+		expect(payload.inTime).toBe('09:05');
+		expect(payload.outTime).toBe('');
+		expect(payload.finalFields).toEqual(['FT1']);
 		expect(seen.some((call) => call.target.includes('UpdateCal'))).toBe(false);
 	});
 
@@ -234,7 +291,40 @@ describe('MyVault MCP', () => {
 		expect(tmsErrorText({ Errors: [] })).toBe('');
 	});
 
-	it('converts a clock photo to PDF and still uploads it when TMS rejects the time', async () => {
+	it('previews both final times on a blank day and does not post', async () => {
+		const dayMs = hkDateTimeMs('2026-11-27', '00:00');
+		const jpeg = Uint8Array.from([
+			0xff, 0xd8,
+			0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
+			0xff, 0xd9,
+		]);
+		const photo = btoa(String.fromCharCode(...jpeg));
+		const { seen, fetchMock } = tmsHarness({ TaskID: 7, ClnDt: `/Date(${dayMs})/`, LvCd: 'ABS', FT1: null, FT6: null });
+		vi.stubGlobal('fetch', fetchMock);
+		const { body, payload } = await revise({
+			date: '2026-11-27',
+			in_time: '09:09',
+			out_time: '17:53',
+			confirmed: false,
+			files: [
+				{ direction: 'in', file_name: 'in.jpg', file_base64: photo },
+				{ direction: 'out', file_name: 'out.jpg', file_base64: photo },
+			],
+		});
+		expect(body.result.isError).toBe(false);
+		expect(payload.saved).toBe(false);
+		expect(payload.needsConfirmation).toBe(true);
+		expect(payload.proposed.finalIn).toBe('09:09');
+		expect(payload.proposed.finalOut).toBe('17:53');
+		expect(payload.inTime).toBe('09:09');
+		expect(payload.outTime).toBe('17:53');
+		expect(payload.finalFields).toEqual(['FT1', 'FT6']);
+		expect(payload.attachments).toEqual(['M0097_20261127_IN.pdf', 'M0097_20261127_OUT.pdf']);
+		expect(seen.some((call) => call.target.includes('UpdateCal'))).toBe(false);
+		expect(seen.some((call) => call.target.includes('SaveFile'))).toBe(false);
+	});
+
+	it('posts FT1 and FT6 together and uploads photos only after UpdateCal succeeds', async () => {
 		const jpeg = Uint8Array.from([
 			0xff, 0xd8,
 			0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
@@ -244,61 +334,120 @@ describe('MyVault MCP', () => {
 		expect(String.fromCharCode(...pdf.slice(0, 5))).toBe('%PDF-');
 		const dayMs = hkDateTimeMs('2026-11-27', '00:00');
 		const photo = btoa(String.fromCharCode(...jpeg));
-		const seen = [];
-		vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
-			const target = String(url);
-			const method = options.method || 'GET';
-			const entry = { target, method, body: '' };
-			if (options.body instanceof URLSearchParams) entry.body = options.body.toString();
-			else if (typeof options.body === 'string') entry.body = options.body;
-			else if (options.body && typeof options.body.get === 'function') {
-				const file = options.body.get('files');
-				entry.fileName = file && file.name;
-				entry.clnDt = options.body.get('ClnDt');
-				entry.emp = options.body.get('EmpNbr');
-				entry.pdf = file && String.fromCharCode(...new Uint8Array(await file.arrayBuffer()).slice(0, 5)) === '%PDF-';
-			}
-			seen.push(entry);
-			if (target.includes('/Identity/Account/Login') && method !== 'POST') {
-				return new Response('<input name="__RequestVerificationToken" type="hidden" value="token-123" />', { status: 200 });
-			}
-			if (method === 'POST' && target.includes('/Identity/Account/Login')) {
-				return new Response(null, { status: 302, headers: { location: '/hkhrc' } });
-			}
-			if (target.includes('GetTMSRedirectUrl')) return Response.json({ url: 'https://apps.meyer-mhk.com/tms/Account/signinwithtoken' });
-			if (target.includes('ReadCal')) {
-				return Response.json([{ TaskID: 7, ClnDt: `/Date(${dayMs})/`, LvCd: 'ABS', FT1: null, FT6: null, ST1: `/Date(${dayMs})/` }]);
-			}
-			if (target.includes('UpdateCal')) return Response.json({ Errors: { FT6: { errors: ['The Date is locked !'] } } });
-			if (target.includes('SaveFile')) return new Response('ok', { status: 200 });
-			if (target.includes('/TMS/ADJEMPCLN/')) return new Response('<input id="EMPNBR_M10" value="M0097" />', { status: 200 });
-			return new Response('<html><title>Home page - HRC</title></html>', { status: 200 });
-		}));
-		const response = await worker.fetch(
-			request('tools/call', {
-				name: 'hkhrc_revise_time',
-				arguments: {
-					date: '2026-11-27',
-					direction: 'out',
-					time: '17:53',
-					confirmed: true,
-					files: [
-						{ direction: 'in', file_name: 'in.jpg', file_base64: photo },
-						{ direction: 'out', file_name: 'out.jpg', file_base64: photo },
-					],
-				},
-			}),
-			{ ...ENV, HKHRC_EMAIL: 'person@example.com', HKHRC_PASSWORD: 'pw-do-not-leak' },
-		);
-		const payload = JSON.parse((await response.json()).result.content[0].text);
+		const { seen, fetchMock } = tmsHarness({ TaskID: 7, ClnDt: `/Date(${dayMs})/`, LvCd: 'ABS', FT1: null, FT6: null, ST1: `/Date(${dayMs})/` });
+		vi.stubGlobal('fetch', fetchMock);
+		const { payload } = await revise({
+			date: '2026-11-27',
+			in_time: '09:09',
+			out_time: '17:53',
+			confirmed: true,
+			files: [
+				{ direction: 'in', file_name: 'in.jpg', file_base64: photo },
+				{ direction: 'out', file_name: 'out.jpg', file_base64: photo },
+			],
+		});
 		const update = seen.find((call) => call.target.includes('UpdateCal'));
 		const uploads = seen.filter((call) => call.target.includes('SaveFile'));
-		expect(payload.saved).toBe(false);
-		expect(payload.finalField).toBe('FT6');
-		expect(payload.errors).toContain('The Date is locked !');
+		expect(payload.saved).toBe(true);
+		expect(payload.updateCal.ok).toBe(true);
+		expect(payload.attachmentsUploaded).toBe(true);
+		expect(payload.finalFields).toEqual(['FT1', 'FT6']);
+		expect(update.body).toContain('FT1=11%2F27%2F2026+9%3A09%3A00+AM');
 		expect(update.body).toContain('FT6=11%2F27%2F2026+5%3A53%3A00+PM');
+		expect(update.body).toContain('FTUpd=1');
+		expect(update.body).toContain('UpdFT=1');
+		expect(update.body).toContain('UpdWP=0');
 		expect(update.body).not.toContain('%2FDate(');
 		expect(uploads.map((call) => call.fileName)).toEqual(['M0097_20261127_IN.pdf', 'M0097_20261127_OUT.pdf']);
 		expect(uploads.every((call) => call.pdf && call.clnDt === '2026/11/27' && call.emp === 'M0097')).toBe(true);
+		expect(seen.findIndex((call) => call.target.includes('SaveFile'))).toBeGreaterThan(seen.findIndex((call) => call.target.includes('UpdateCal')));
+	});
+
+	it('does not upload photos when UpdateCal rejects the paired final times', async () => {
+		const dayMs = hkDateTimeMs('2026-11-27', '00:00');
+		const { seen, fetchMock } = tmsHarness(
+			{ TaskID: 7, ClnDt: `/Date(${dayMs})/`, LvCd: 'ABS', FT1: null, FT6: null },
+			Response.json({ Errors: { FT6: { errors: ['The Date is locked !'] } } }),
+		);
+		vi.stubGlobal('fetch', fetchMock);
+		const { payload } = await revise({
+			date: '2026-11-27',
+			in_time: '09:09',
+			out_time: '17:53',
+			confirmed: true,
+			files: [
+				{ direction: 'in', file_name: 'in.jpg', file_base64: TINY_JPEG_B64 },
+				{ direction: 'out', file_name: 'out.jpg', file_base64: TINY_JPEG_B64 },
+			],
+		});
+		expect(payload.saved).toBe(false);
+		expect(payload.updateCal.posted).toBe(true);
+		expect(payload.updateCal.ok).toBe(false);
+		expect(payload.attachmentsUploaded).toBe(false);
+		expect(payload.attachments).toEqual([]);
+		expect(payload.errors).toContain('The Date is locked !');
+		expect(payload.message).toContain('Attachments were not uploaded.');
+		expect(seen.some((call) => call.target.includes('SaveFile'))).toBe(false);
+	});
+
+	it('keeps a single slot when the other final time is already saved', async () => {
+		const dayMs = hkDateTimeMs('2026-11-27', '00:00');
+		const row = {
+			TaskID: 7,
+			ClnDt: `/Date(${dayMs})/`,
+			FT1: `/Date(${hkDateTimeMs('2026-11-27', '09:09')})/`,
+			FT6: `/Date(${hkDateTimeMs('2026-11-27', '18:00')})/`,
+		};
+		const { seen, fetchMock } = tmsHarness(row);
+		vi.stubGlobal('fetch', fetchMock);
+		const { payload } = await revise({
+			date: '2026-11-27',
+			direction: 'out',
+			time: '17:53',
+			confirmed: true,
+		});
+		const update = seen.find((call) => call.target.includes('UpdateCal'));
+		expect(payload.saved).toBe(true);
+		expect(payload.finalField).toBe('FT6');
+		expect(payload.finalFields).toEqual(['FT6']);
+		expect(payload.inTime).toBe('');
+		expect(payload.outTime).toBe('17:53');
+		expect(update.body).toContain('FT1=11%2F27%2F2026+9%3A09%3A00+AM');
+		expect(update.body).toContain('FT6=11%2F27%2F2026+5%3A53%3A00+PM');
+		expect(seen.some((call) => call.target.includes('SaveFile'))).toBe(false);
+	});
+
+	it('refuses a single final time when the day would still have a blank slot', async () => {
+		const dayMs = hkDateTimeMs('2026-11-27', '00:00');
+		const { seen, fetchMock } = tmsHarness({ TaskID: 7, ClnDt: `/Date(${dayMs})/`, LvCd: 'ABS', FT1: null, FT6: null });
+		vi.stubGlobal('fetch', fetchMock);
+		const { body, payload } = await revise({
+			date: '2026-11-27',
+			direction: 'out',
+			time: '17:53',
+			confirmed: true,
+			files: [{ direction: 'out', file_name: 'out.jpg', file_base64: TINY_JPEG_B64 }],
+		});
+		expect(body.result.isError).toBe(false);
+		expect(payload.saved).toBe(false);
+		expect(payload.posted).toBe(false);
+		expect(payload.errors).toBe('TMS requires both in_time (FT1) and out_time (FT6) on a blank day.');
+		expect(payload.updateCal.posted).toBe(false);
+		expect(payload.attachmentsUploaded).toBe(false);
+		expect(seen.some((call) => call.target.includes('UpdateCal'))).toBe(false);
+		expect(seen.some((call) => call.target.includes('SaveFile'))).toBe(false);
+	});
+
+	it('rejects a revise call that names no time before any request', async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+		const response = await worker.fetch(
+			request('tools/call', { name: 'hkhrc_revise_time', arguments: { date: '2026-11-27', confirmed: true } }),
+			{ ...ENV, HKHRC_EMAIL: 'person@example.com', HKHRC_PASSWORD: 'pw-do-not-leak' },
+		);
+		const body = await response.json();
+		expect(body.result.isError).toBe(true);
+		expect(body.result.content[0].text).toContain('in_time');
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 });

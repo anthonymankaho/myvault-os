@@ -1,5 +1,6 @@
-// Two HR jobs for Momo: revise a final in/out time, and submit a medical claim.
+// Two HR jobs for Momo: revise final in/out times, and submit a medical claim.
 // Both writes require confirmed: true. A preview never posts a change.
+// A blank TMS day needs FT1 and FT6 in the same UpdateCal request.
 
 import { signedSession } from "./hkhrc.js";
 
@@ -57,6 +58,42 @@ function displayTime(value) {
 	const ms = netDateMs(value);
 	if (ms != null && String(value).includes("/Date(")) return hkClock(ms);
 	return value == null ? "" : String(value);
+}
+
+function filledClock(value) {
+	if (value == null || value === "") return "";
+	return String(displayTime(value)).trim();
+}
+
+const BLANK_FINAL_PAIR = "TMS requires both in_time (FT1) and out_time (FT6) on a blank day.";
+
+function reviseTargets(input) {
+	const hasIn = input.in_time != null && String(input.in_time).trim() !== "";
+	const hasOut = input.out_time != null && String(input.out_time).trim() !== "";
+	const hasDirection = input.direction != null && String(input.direction).trim() !== "";
+	const hasTime = input.time != null && String(input.time).trim() !== "";
+	if (hasDirection !== hasTime) throw new Error("direction and time must be provided together.");
+	let inTime = hasIn ? requireTime(String(input.in_time).trim()) : "";
+	let outTime = hasOut ? requireTime(String(input.out_time).trim()) : "";
+	let direction = "";
+	let time = "";
+	if (hasDirection) {
+		direction = String(input.direction).trim().toLowerCase();
+		time = requireTime(String(input.time).trim());
+		if (direction !== "in" && direction !== "out") throw new Error("direction must be in or out.");
+		if (direction === "in") {
+			if (inTime && inTime !== time) throw new Error("in_time and time do not match.");
+			inTime = time;
+		} else {
+			if (outTime && outTime !== time) throw new Error("out_time and time do not match.");
+			outTime = time;
+		}
+	}
+	if (!inTime && !outTime) throw new Error("Provide in_time, out_time, or direction and time.");
+	const finalFields = [];
+	if (inTime) finalFields.push("FT1");
+	if (outTime) finalFields.push("FT6");
+	return { inTime, outTime, direction, time, finalFields };
 }
 
 function formBody(fields) {
@@ -324,30 +361,53 @@ export async function hkhrcClockDay(env, input) {
 
 export async function hkhrcReviseTime(env, input) {
 	const date = requireDate(input.date);
-	const time = requireTime(input.time);
-	const direction = String(input.direction || "").toLowerCase();
-	if (direction !== "in" && direction !== "out") throw new Error("direction must be in or out.");
+	const targets = reviseTargets(input);
 	const photos = clockPhotos(input);
 	const { session, redactWith } = await signedSession(env);
 	await openPortal(session, "tms");
 	const emp = await employeeNumber(session);
 	const row = (await calendarRows(session, emp)).find((item) => sameDay(item, date));
 	if (!row) return redactWith({ saved: false, found: false, date, employee: emp });
-	const field = finalTimeField(direction);
-	const proposed = { ...dayView(row, date), [direction === "in" ? "finalIn" : "finalOut"]: time };
+	const current = dayView(row, date);
+	const proposed = {
+		...current,
+		finalIn: targets.inTime || current.finalIn,
+		finalOut: targets.outTime || current.finalOut,
+	};
 	const attachmentNames = photos.map((photo) => clockAttachmentName(emp, date, photo.direction));
+	const nextIn = targets.inTime || filledClock(row.FT1);
+	const nextOut = targets.outTime || filledClock(row.FT6);
+	const preview = {
+		date,
+		inTime: targets.inTime,
+		outTime: targets.outTime,
+		finalFields: targets.finalFields,
+		...(targets.direction ? { direction: targets.direction, time: targets.time } : {}),
+		...(targets.finalFields.length === 1 ? { finalField: targets.finalFields[0] } : {}),
+		current,
+		proposed,
+		attachments: attachmentNames,
+		attachmentFormat: "pdf",
+	};
+	if (!nextIn || !nextOut) {
+		return redactWith({
+			...preview,
+			saved: false,
+			needsConfirmation: false,
+			posted: false,
+			attachmentsUploaded: false,
+			updateCal: { posted: false, ok: false, errors: BLANK_FINAL_PAIR },
+			errors: BLANK_FINAL_PAIR,
+			message: BLANK_FINAL_PAIR,
+		});
+	}
 	if (input.confirmed !== true) {
 		return redactWith({
+			...preview,
 			saved: false,
 			needsConfirmation: true,
-			date,
-			direction,
-			time,
-			finalField: field,
-			current: dayView(row, date),
-			proposed,
-			attachments: attachmentNames,
-			attachmentFormat: "pdf",
+			posted: false,
+			attachmentsUploaded: false,
 		});
 	}
 	const fields = {};
@@ -356,7 +416,8 @@ export async function hkhrcReviseTime(env, input) {
 		const ms = typeof value === "string" && value.includes("/Date(") ? netDateMs(value) : null;
 		fields[key] = typeof value === "boolean" ? String(value) : ms == null ? value : tmsDateText(ms);
 	}
-	fields[field] = tmsDateText(hkDateTimeMs(date, time));
+	if (targets.inTime) fields.FT1 = tmsDateText(hkDateTimeMs(date, targets.inTime));
+	if (targets.outTime) fields.FT6 = tmsDateText(hkDateTimeMs(date, targets.outTime));
 	fields.FTUpd = "1";
 	fields.UpdFT = "1";
 	fields.UpdWP = "0";
@@ -364,24 +425,42 @@ export async function hkhrcReviseTime(env, input) {
 	const errors = tmsErrorText(saved.json);
 	const failed = saved.status >= 400 || errors !== "";
 	const attachments = [];
-	for (const photo of photos) {
-		const stored = pdfAttachment(photo, emp, date);
-		const uploaded = await uploadFile(session, "/TMS/ADJEMPCLN/SaveFile", {
-			ClnDt: pageCalendarDate(date),
-			EmpNbr: emp,
-		}, stored);
-		attachments.push({ name: stored.cleanName, status: uploaded.status, ok: uploaded.ok });
+	if (!failed && photos.length) {
+		for (const photo of photos) {
+			const stored = pdfAttachment(photo, emp, date);
+			try {
+				const uploaded = await uploadFile(session, "/TMS/ADJEMPCLN/SaveFile", {
+					ClnDt: pageCalendarDate(date),
+					EmpNbr: emp,
+				}, stored);
+				attachments.push({ name: stored.cleanName, status: uploaded.status, ok: uploaded.ok });
+			} catch (error) {
+				attachments.push({ name: stored.cleanName, status: 0, ok: false, error: error.message || "Upload failed." });
+			}
+		}
+	}
+	const attachmentsUploaded = !failed && photos.length > 0 && attachments.length === photos.length && attachments.every((item) => item.ok);
+	let message = "Final time was sent to Adjust Daily Record.";
+	if (failed) {
+		message = photos.length
+			? "TMS did not accept the time change. Attachments were not uploaded."
+			: "TMS did not accept the time change.";
+	} else if (photos.length && attachmentsUploaded) {
+		message = "Final time was sent to Adjust Daily Record. Attachments were uploaded.";
+	} else if (photos.length) {
+		message = "Final time was sent to Adjust Daily Record. One or more attachments were not uploaded.";
 	}
 	return redactWith({
+		...preview,
 		saved: !failed,
-		date,
-		direction,
-		time,
-		finalField: field,
+		posted: true,
+		attachments: failed ? [] : attachments,
+		plannedAttachments: attachmentNames,
+		attachmentsUploaded,
+		updateCal: { posted: true, ok: !failed, status: saved.status, errors },
 		status: saved.status,
 		errors,
-		attachments,
-		message: failed ? "TMS did not accept the time change." : "Final time was sent to Adjust Daily Record.",
+		message,
 	});
 }
 

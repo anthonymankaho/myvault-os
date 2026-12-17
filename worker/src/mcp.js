@@ -258,13 +258,15 @@ const TOOLS = [
 	},
 	{
 		name: "hkhrc_revise_time",
-		description: "Revise the signed-in employee's final time on TMS Adjust Daily Record. direction in writes FT1. direction out writes the last slot, FT6. time is HH:mm. Jpg photos are converted to PDF and uploaded to that day's Attachments list as EmployeeNo_yyyymmdd_IN.pdf or _OUT.pdf. Send both photos in files. Call first with confirmed false. Post only after the user confirms and confirmed is true. Photos are uploaded even if TMS rejects the time. The errors field quotes TMS.",
+		description: "Revise the signed-in employee's final times on TMS Adjust Daily Record. in_time writes FT1 and out_time writes FT6. On a blank day, pass in_time and out_time together so one UpdateCal posts FT1 and FT6. TMS rejects a single slot on a blank day with Final1 & final6 must not be empty. direction and time remain for a single slot when the other final time is already saved. Times are HH:mm, 24-hour. Jpg photos in files are converted to PDF and uploaded only after UpdateCal succeeds, as EmployeeNo_yyyymmdd_IN.pdf or _OUT.pdf. Omit files when those photos are already attached. Call first with confirmed false. Post only after the user confirms and confirmed is true. saved is the UpdateCal result. attachmentsUploaded says whether the PDFs were stored. The errors field quotes TMS.",
 		inputSchema: {
 			type: "object",
 			properties: {
-				date: { type: "string" },
-				direction: { type: "string", description: "in or out" },
-				time: { type: "string", description: "HH:mm in 24-hour time" },
+				date: { type: "string", description: "Hong Kong date, YYYY-MM-DD." },
+				in_time: { type: "string", description: "HH:mm, 24-hour. Writes FT1. On a blank day, send this together with out_time." },
+				out_time: { type: "string", description: "HH:mm, 24-hour. Writes FT6. On a blank day, send this together with in_time." },
+				direction: { type: "string", description: "Optional. in or out. Use with time when the other final slot is already saved." },
+				time: { type: "string", description: "Optional HH:mm in 24-hour time. Use with direction for a single slot." },
 				confirmed: { type: "boolean" },
 				file_name: { type: "string" },
 				file_base64: { type: "string" },
@@ -282,7 +284,7 @@ const TOOLS = [
 					},
 				},
 			},
-			required: ["date", "direction", "time"],
+			required: ["date"],
 			additionalProperties: false,
 		},
 	},
@@ -455,7 +457,7 @@ export async function handleMcp(request, env) {
 				protocolVersion: version,
 				capabilities: { tools: { listChanged: false } },
 				serverInfo: { name: "myvault-os", version: "1.0.0" },
-				instructions: "This server reads and updates MyVault Monthly Tasks in the shared GitHub vault. Use list_monthly_tasks before changing a task. complete_monthly_task requires completed_at at the Hong Kong time the user stated. A result with saved true means GitHub accepted the update. HR tools do only two jobs: revise a final in or out time on TMS Adjust Daily Record, and submit an EBC medical claim. Read the photo in the chat, show the user the date and time or the claim, and call the write tool with confirmed true only after the user confirms. For attendance, in is final slot FT1 and out is final slot FT6. Convert clock photos to PDF; the tool stores them as EmployeeNo_yyyymmdd_IN.pdf and EmployeeNo_yyyymmdd_OUT.pdf. Send both in files. Do not use these tools for payslips, tax forms, company documents, or leave.",
+				instructions: "This server reads and updates MyVault Monthly Tasks in the shared GitHub vault. Use list_monthly_tasks before changing a task. complete_monthly_task requires completed_at at the Hong Kong time the user stated. A result with saved true means GitHub accepted the update. HR tools do only two jobs: revise final in and out times on TMS Adjust Daily Record, and submit an EBC medical claim. Read the photo in the chat, show the user the date and time or the claim, and call the write tool with confirmed true only after the user confirms. For attendance, in_time is final slot FT1 and out_time is final slot FT6. On a blank day pass both in one hkhrc_revise_time call. A single direction and time is only valid when the other final time is already saved. Convert clock photos to PDF; the tool stores them as EmployeeNo_yyyymmdd_IN.pdf and EmployeeNo_yyyymmdd_OUT.pdf after UpdateCal succeeds. Omit files when the photos are already attached. Do not use these tools for payslips, tax forms, company documents, or leave.",
 			}, version);
 		}
 		if (body.method === "ping") return rpcResult(body.id, {}, version);
