@@ -277,6 +277,14 @@ Do this while signed in with GitHub. The vault file is `vault.json` on `main` in
 - `/load` and `/save` return the GitHub blob `sha`. A save that sends `expectedSha` gets `409 conflict` when `main` has a newer file, unless the user chooses **Overwrite GitHub**.
 - Verified locally: `node --test test/app.test.cjs test/momo.test.mjs test/qwen.test.mjs` (66/66) and `npm test -- --run` in `worker` (118/118). Frontend ships on GitHub Pages from `main`. Worker `myvault-api` version `d0f3f955-2815-484b-bb42-e07a8ec5a9c2` is deployed at https://myvault-api.anthonym-354.workers.dev.
 
+### Processing status · 處理狀態 (2026-12-17, Warring States portraits)
+
+- Officer portraits now cover all 409 roster ids. Files are `games/portraits/<officer_id>.webp`, 512×512 RGBA. `games/ws-ui.mjs` `OFFICER_PORTRAITS` lists the same 409 ids, including `miRong`, `tiandan2`, and `houshengfs`.
+- Review sheets: `games/portrait-review/batch-next100/` (伍子胥 through 侯嬴) and `games/portrait-review/batch-final-150/` (芒卯 through 魯湣公). The final-batch checker reported `files_ok: 150` and `failures: []`. `node --check games/ws-ui.mjs` passed. The full game test suite was not re-run. The career card and officer detail modal were not reopened in a browser.
+- Codex handoff: `games/UPGRADE_PLAN.md` and `CODEX_HANDOFF_2026-12-17-1739.md`. Do not generate more portraits unless Anthony asks.
+
+武將肖像已覆蓋名冊全部 409 人。檔案為 `games/portraits/<officer_id>.webp`。`OFFICER_PORTRAITS` 有同樣 409 個 id。最後一批檢查為 `files_ok: 150`、`failures: []`。`node --check games/ws-ui.mjs` 已通過。沒有重跑完整遊戲測試，也沒有在瀏覽器重開仕官卡或武將詳情。交接見 `games/UPGRADE_PLAN.md` 與 `CODEX_HANDOFF_2026-12-17-1739.md`。
+
 ### Monthly recurring auto-generation
 
 Any task can be flagged **Monthly recurring / 每月重複** in the Add/Edit dialog (shown with a `↻ monthly` badge in the list). On app open near a month boundary — the last 2 days of a month plus the first 3 days of the next, Hong Kong time — the app automatically creates the next month's instance for each recurring task lineage:
