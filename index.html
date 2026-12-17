@@ -18,7 +18,7 @@
     <link rel="manifest" href="manifest.json" />
     <link rel="icon" href="icon-180.png" type="image/png" />
     <link rel="apple-touch-icon" href="icon-180.png" />
-    <link rel="stylesheet" href="styles.css?v=constellation-1" />
+    <link rel="stylesheet" href="styles.css?v=sync-1" />
     <link rel="stylesheet" href="qwen.css?v=momo-1" />
     <link rel="stylesheet" href="constellation.css?v=6" />
     <script type="importmap">
@@ -152,6 +152,16 @@
             >
               Ask Qwen
             </button>
+            <button
+              class="button button-quiet refresh-button"
+              id="refresh-button"
+              type="button"
+              hidden
+              aria-label="Refresh from GitHub"
+              title="Refresh from GitHub"
+            >
+              <span data-icon="refresh"></span>
+            </button>
             <span class="sync-indicator" id="sync-indicator"
               >Local workspace</span
             ><button
@@ -183,6 +193,20 @@
           <p class="status" id="status" role="status" aria-live="polite">
             Your workspace is ready.
           </p>
+          <div id="sync-conflict" class="sync-conflict" hidden role="alert">
+            <p>
+              Newer changes are on GitHub. Local edits were not uploaded.
+              <span lang="zh-Hant">GitHub 上有較新的變更，本機修改尚未上傳。</span>
+            </p>
+            <div class="sync-conflict-actions">
+              <button class="button" id="conflict-reload" type="button">
+                Reload from GitHub / 從 GitHub 重新載入
+              </button>
+              <button class="button button-primary" id="conflict-overwrite" type="button">
+                Overwrite GitHub / 覆寫 GitHub
+              </button>
+            </div>
+          </div>
           <div id="view"></div>
           <footer class="main-footer">
             <span
@@ -197,8 +221,8 @@
       <div id="dialog-content"></div>
     </dialog>
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-    <script src="app.js?v=reports-pin-1"></script>
-    <script type="module" src="qwen.mjs?v=1"></script>
-    <script type="module" src="momo.mjs?v=1"></script>
+    <script src="app.js?v=sync-1"></script>
+    <script type="module" src="qwen.mjs?v=sync-1"></script>
+    <script type="module" src="momo.mjs?v=sync-1"></script>
   </body>
 </html>

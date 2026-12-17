@@ -4,6 +4,10 @@ const TOKEN_KEY = "myvault_token";
 const STATE_KEY = "myvault_oauth_state";
 const CACHE_KEY = "myvault_cache";
 const DIRTY_KEY = "myvault_pending_changes";
+const SHA_KEY = "myvault_remote_sha";
+const AUTO_SAVE_DELAY_MS = 1800;
+const AUTO_REFRESH_COOLDOWN_MS = 15000;
+const AUTO_REFRESH_INTERVAL_MS = 60000;
 
 const DEFAULT_VAULT = {
   skills: [],
@@ -144,8 +148,16 @@ const state = {
   dirty: false,
   savedAt: null,
   saving: false,
+  loading: false,
   revision: 0,
+  remoteSha: null,
+  conflict: false,
+  lastAutoRefreshAt: 0,
 };
+
+let syncEpoch = 0;
+let autoSaveTimer = 0;
+let loadAbort = null;
 
 const ui = {
   queries: {},
@@ -265,9 +277,67 @@ function writeCache() {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(state.vault));
     localStorage.setItem(DIRTY_KEY, state.dirty ? "1" : "0");
+    if (state.remoteSha) localStorage.setItem(SHA_KEY, state.remoteSha);
+    else if (typeof localStorage.removeItem === "function") localStorage.removeItem(SHA_KEY);
   } catch {
     setStatus("Vault is too large to cache locally.", "error");
   }
+}
+
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value && typeof value === "object") {
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) sorted[key] = stableValue(value[key]);
+    return sorted;
+  }
+  return value;
+}
+
+function vaultFingerprint(vault) {
+  return JSON.stringify(stableValue(normalizeVault(vault)));
+}
+
+function remoteShaFrom(result) {
+  return typeof result?.sha === "string" && result.sha ? result.sha : null;
+}
+
+function vaultFromResult(result) {
+  return normalizeVault(result?.vault ?? result?.data ?? result);
+}
+
+function clearAutoSave() {
+  if (!autoSaveTimer) return;
+  if (typeof clearTimeout === "function") clearTimeout(autoSaveTimer);
+  autoSaveTimer = 0;
+}
+
+function scheduleAutoSave() {
+  if (!localStorage.getItem(TOKEN_KEY) || state.conflict || state.saving) return;
+  if (typeof setTimeout !== "function") return;
+  clearAutoSave();
+  autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = 0;
+    saveVault();
+  }, AUTO_SAVE_DELAY_MS);
+}
+
+function hideConflictBanner() {
+  state.conflict = false;
+  const banner = document.querySelector("#sync-conflict");
+  if (banner) banner.hidden = true;
+}
+
+function showConflictBanner() {
+  state.conflict = true;
+  clearAutoSave();
+  const banner = document.querySelector("#sync-conflict");
+  if (banner) banner.hidden = false;
+  updateSaveButton();
+  setStatus(
+    "Newer changes are on GitHub. Choose Reload from GitHub or Overwrite GitHub. / GitHub 上有較新的變更。請選擇重新載入或覆寫。",
+    "error",
+  );
 }
 
 function readCache() {
@@ -291,6 +361,7 @@ function applyVault(vault, { fromCache = false } = {}) {
     ui.taskScope = "monthly";
   }
   state.dirty = false;
+  hideConflictBanner();
   writeCache();
   updateSaveButton();
   render();
@@ -307,45 +378,77 @@ function applyVault(vault, { fromCache = false } = {}) {
   }
 }
 
-async function loadVault({ silent = false } = {}) {
-  if (silent && state.dirty) {
+async function loadVault({ silent = false, replace = false } = {}) {
+  if (!replace && state.loading) return false;
+  if (!replace && silent && state.dirty) {
     setStatus("Local changes are ready. Save to sync them with GitHub.");
-    return;
+    return false;
   }
+  if (!replace && state.saving) return false;
+
+  if (loadAbort) loadAbort.abort();
+  const abort = typeof AbortController === "function" ? new AbortController() : null;
+  loadAbort = abort;
+  const epoch = syncEpoch;
   const revision = state.revision;
-  if (!silent) {
-    setStatus("Loading vault…");
-  }
+  state.loading = true;
+  state.lastAutoRefreshAt = Date.now();
+  if (!silent) setStatus("Loading vault…");
 
   try {
-    const result = await call("load");
-    if (state.revision !== revision) {
-      setStatus(
-        "Kept your newer local changes. Save when you’re ready to sync.",
-      );
-      return;
+    const result = await call("load", {}, abort ? { signal: abort.signal } : {});
+    if ((abort && abort.signal.aborted) || epoch !== syncEpoch) return false;
+    if (state.revision !== revision || (!replace && state.dirty)) {
+      const remoteSha = remoteShaFrom(result);
+      if (state.dirty && state.remoteSha && remoteSha && remoteSha !== state.remoteSha) {
+        showConflictBanner();
+      } else {
+        setStatus("Kept your newer local changes. Save when you’re ready to sync.");
+      }
+      return false;
     }
+
+    const remoteSha = remoteShaFrom(result);
+    if (!replace && remoteSha && state.remoteSha && remoteSha === state.remoteSha) {
+      state.savedAt = new Date();
+      const statusNow = statusMessage?.textContent || "";
+      if (!silent || /Refreshing|Loading vault/.test(statusNow)) {
+        setStatus(
+          silent
+            ? "Connected to GitHub."
+            : `Vault is up to date. Last checked ${state.savedAt.toLocaleString()}.`,
+          "success",
+        );
+      }
+      return true;
+    }
+
+    state.remoteSha = remoteSha;
     state.savedAt = new Date();
-    applyVault(result.vault ?? result.data ?? result);
+    applyVault(vaultFromResult(result));
+    return true;
   } catch (error) {
-    if (state.vault) {
-      setStatus(`${error.message} — showing your local copy.`, "error");
-    } else {
-      setStatus(error.message, "error");
+    if (error?.name === "AbortError" || (abort && abort.signal.aborted)) return false;
+    if (epoch !== syncEpoch) return false;
+    if (state.vault) setStatus(`${error.message} — showing your local copy.`, "error");
+    else setStatus(error.message, "error");
+    return false;
+  } finally {
+    if (loadAbort === abort) {
+      loadAbort = null;
+      state.loading = false;
     }
   }
 }
 
-async function saveVault() {
-  if (!state.vault || state.saving || !state.dirty) {
-    return;
-  }
+async function saveVault({ force = false } = {}) {
+  clearAutoSave();
+  if (!state.vault || state.saving || !state.dirty) return;
   if (!localStorage.getItem(TOKEN_KEY)) {
-    setStatus(
-      "Changes are saved on this device. Sign in with GitHub to sync them.",
-    );
+    setStatus("Changes are saved on this device. Sign in with GitHub to sync them.");
     return;
   }
+  const epoch = syncEpoch;
   const revision = state.revision;
   const snapshot = structuredClone(state.vault);
   state.saving = true;
@@ -353,9 +456,14 @@ async function saveVault() {
   updateSaveButton();
 
   try {
-    const result = await call("save", { vault: snapshot });
+    const payload = { vault: snapshot, expectedSha: state.remoteSha ?? null };
+    if (force) payload.force = true;
+    const result = await call("save", payload);
+    if (epoch !== syncEpoch) return;
+    if (typeof result?.sha === "string" && result.sha) state.remoteSha = result.sha;
     state.dirty = state.revision !== revision;
     state.savedAt = new Date();
+    hideConflictBanner();
     writeCache();
     updateSaveButton();
     setStatus(
@@ -366,8 +474,14 @@ async function saveVault() {
           : `Vault saved at ${state.savedAt.toLocaleString()}.`,
       "success",
     );
+    if (state.dirty && !state.conflict) scheduleAutoSave();
   } catch (error) {
+    if (epoch !== syncEpoch) return;
     writeCache();
+    if (error.status === 409 || error.code === "conflict") {
+      showConflictBanner();
+      return;
+    }
     setStatus(`${error.message} — changes kept in the local cache.`, "error");
   } finally {
     state.saving = false;
@@ -375,11 +489,72 @@ async function saveVault() {
   }
 }
 
+async function probeDirtyRemote() {
+  if (!localStorage.getItem(TOKEN_KEY) || !state.dirty || state.saving || state.loading || !state.vault) return;
+  const epoch = syncEpoch;
+  const revision = state.revision;
+  state.lastAutoRefreshAt = Date.now();
+  try {
+    const result = await call("load");
+    if (epoch !== syncEpoch || state.revision !== revision || !state.dirty) return;
+    const remoteSha = remoteShaFrom(result);
+    const remoteVault = vaultFromResult(result);
+    if (vaultFingerprint(state.vault) === vaultFingerprint(remoteVault)) {
+      state.remoteSha = remoteSha;
+      state.dirty = false;
+      hideConflictBanner();
+      writeCache();
+      updateSaveButton();
+      setStatus("Connected to GitHub.", "success");
+      return;
+    }
+    if (state.remoteSha === remoteSha) {
+      await saveVault();
+      return;
+    }
+    showConflictBanner();
+  } catch (error) {
+    if (epoch !== syncEpoch) return;
+    setStatus(`${error.message} — local changes kept.`, "error");
+  }
+}
+
+function requestAutoRefresh() {
+  if (!localStorage.getItem(TOKEN_KEY) || !state.vault || state.dirty || state.saving || state.loading || state.conflict) return;
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+  const dialog = document.querySelector("#item-dialog");
+  if (dialog?.open) return;
+  const now = Date.now();
+  if (now - state.lastAutoRefreshAt < AUTO_REFRESH_COOLDOWN_MS) return;
+  state.lastAutoRefreshAt = now;
+  loadVault({ silent: true });
+}
+
+function reloadFromGitHub() {
+  if (state.saving) {
+    setStatus("Sync is still finishing. Refresh again in a moment.");
+    return;
+  }
+  clearAutoSave();
+  syncEpoch += 1;
+  if (loadAbort) loadAbort.abort();
+  state.revision += 1;
+  hideConflictBanner();
+  return loadVault({ replace: true });
+}
+
+function refreshFromGitHub() {
+  if (!localStorage.getItem(TOKEN_KEY)) return;
+  if (state.dirty && !window.confirm("Reloading discards unsaved changes. Continue?")) return;
+  return reloadFromGitHub();
+}
+
 function markDirty() {
   state.dirty = true;
   state.revision += 1;
   updateSaveButton();
   writeCache();
+  scheduleAutoSave();
 }
 
 function updateSaveButton() {
@@ -394,14 +569,34 @@ function updateSaveButton() {
         : "Saved locally";
   saveButton.classList.toggle("button-primary", state.dirty && signedIn);
   const indicator = document.querySelector("#sync-indicator");
-  indicator.textContent = state.saving
-    ? "Syncing to GitHub"
-    : state.dirty
-      ? "Local changes · not synced"
-      : signedIn
-        ? "Connected to GitHub"
-        : "Local workspace";
-  indicator.dataset.kind = state.dirty ? "pending" : "";
+  if (indicator) {
+    indicator.textContent = state.saving
+      ? "Syncing to GitHub"
+      : state.conflict
+        ? "GitHub has newer changes"
+        : state.dirty
+          ? "Local changes · not synced"
+          : signedIn
+            ? "Connected to GitHub"
+            : "Local workspace";
+    indicator.dataset.kind = state.conflict ? "conflict" : state.dirty ? "pending" : "";
+  }
+  const refreshButton = document.querySelector("#refresh-button");
+  if (refreshButton) refreshButton.hidden = !signedIn;
+}
+
+function startVaultSync() {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") requestAutoRefresh();
+  });
+  if (typeof setInterval === "function") {
+    setInterval(() => {
+      if (document.visibilityState === "visible") requestAutoRefresh();
+    }, AUTO_REFRESH_INTERVAL_MS);
+  }
+  document.querySelector("#refresh-button")?.addEventListener("click", () => refreshFromGitHub());
+  document.querySelector("#conflict-reload")?.addEventListener("click", () => reloadFromGitHub());
+  document.querySelector("#conflict-overwrite")?.addEventListener("click", () => saveVault({ force: true }));
 }
 
 // GitHub requires the OAuth redirect_uri to exactly match the app's registered
@@ -442,8 +637,10 @@ function startLogin() {
 }
 
 function signOut() {
+  clearAutoSave();
   localStorage.removeItem(TOKEN_KEY);
   loginButton.textContent = "Sign in with GitHub";
+  hideConflictBanner();
   updateSaveButton();
   setStatus("Signed out. Your local copy is still available offline.");
 }
@@ -669,6 +866,8 @@ const ICON_PATHS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   calendar:
     '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 11h18"/>',
+  refresh:
+    '<path d="M21 12a9 9 0 0 1-15.5 6.3L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8"/><path d="M21 3v5h-5"/>',
   voice:
     '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/>',
 };
@@ -2399,15 +2598,7 @@ function renderBuild() {
 
   viewContainer
     .querySelector("#reload-button")
-    .addEventListener("click", () => {
-      if (
-        state.dirty &&
-        !window.confirm("Reloading discards unsaved changes. Continue?")
-      ) {
-        return;
-      }
-      loadVault();
-    });
+    .addEventListener("click", () => refreshFromGitHub());
 }
 
 let constellationCleanup = null;
@@ -3017,7 +3208,7 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-saveButton.addEventListener("click", saveVault);
+saveButton.addEventListener("click", () => saveVault());
 loginButton.addEventListener("click", () => {
   if (localStorage.getItem(TOKEN_KEY)) {
     signOut();
@@ -3056,7 +3247,8 @@ window.addEventListener("message", (event) => {
   loginButton.textContent = "Sign out";
   setStatus("Signed in with GitHub.", "success");
   updateSaveButton();
-  loadVault({ silent: true });
+  if (state.vault && state.dirty) probeDirtyRemote();
+  else loadVault({ silent: true });
 });
 
 handleOAuthCallback();
@@ -3133,6 +3325,7 @@ window.addEventListener("focus", () => {
   const before = lastReminderDate;
   refreshDailyReminder();
   if (before && before !== lastReminderDate) render();
+  requestAutoRefresh();
 });
 
 if (localStorage.getItem(TOKEN_KEY)) {
@@ -3167,18 +3360,26 @@ document.querySelectorAll(".nav-link").forEach((el) => {
   if (el.dataset.view === state.view) el.setAttribute("aria-current", "page");
   else el.removeAttribute("aria-current");
 });
+state.remoteSha = localStorage.getItem(SHA_KEY) || null;
 if (cached) {
   state.vault = cached;
   state.dirty = localStorage.getItem(DIRTY_KEY) === "1";
   render();
+  updateSaveButton();
   if (localStorage.getItem(TOKEN_KEY)) {
-    setStatus("Loaded from local cache. Refreshing from GitHub…");
-    loadVault({ silent: true });
+    if (state.dirty) {
+      setStatus("Local changes are ready. Checking GitHub…");
+      probeDirtyRemote();
+    } else {
+      setStatus("Loaded from local cache. Refreshing from GitHub…");
+      loadVault({ silent: true });
+    }
   } else {
     setStatus("Loaded from local cache. Sign in to sync with GitHub.");
   }
   refreshDailyReminder();
 } else if (localStorage.getItem(TOKEN_KEY)) {
+  updateSaveButton();
   loadVault();
 } else {
   state.vault = structuredClone(DEFAULT_VAULT);
@@ -3188,3 +3389,4 @@ if (cached) {
   );
   refreshDailyReminder();
 }
+startVaultSync();

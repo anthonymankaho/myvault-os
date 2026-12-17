@@ -166,6 +166,6 @@ test("apply waits for confirmation and tells the user to save", async () => {
   controller.apply();
   assert.equal(state.vault.tasks[0].completedAt, "2026-11-16T01:16:00.000Z");
   assert.equal(state.vault.tasks[0].recurring, true);
-  assert.match(state.message, /Save changes to sync with GitHub/);
+  assert.match(state.message, /sync with GitHub automatically/);
   assert.equal(calls.length, 1);
 });

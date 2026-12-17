@@ -116,7 +116,8 @@ describe("MyVault API Worker", () => {
           owner: "anthonymankaho",
           version: 1
         }
-      }
+      },
+      sha: null
     });
     expect(fetchMock).toHaveBeenCalledWith(
       CONTENTS_URL,
@@ -131,12 +132,12 @@ describe("MyVault API Worker", () => {
     );
   });
 
-  it("decodes UTF-8 vault JSON and returns only the vault key", async () => {
+  it("decodes UTF-8 vault JSON and returns the vault with its blob SHA", async () => {
     const vault = { skills: ["日本語"], meta: { name: "café" } };
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        Response.json({ content: encodeBase64(JSON.stringify(vault)) })
+        Response.json({ content: encodeBase64(JSON.stringify(vault)), sha: "utf-sha" })
       )
     );
     const response = await worker.fetch(
@@ -145,7 +146,7 @@ describe("MyVault API Worker", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ vault });
+    expect(await response.json()).toEqual({ vault, sha: "utf-sha" });
   });
 
   it("gets the SHA and saves Unicode JSON with the user's authorization", async () => {
@@ -153,7 +154,7 @@ describe("MyVault API Worker", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(Response.json({ sha: "file-sha" }))
-      .mockResolvedValueOnce(Response.json({ content: "updated" }));
+      .mockResolvedValueOnce(Response.json({ content: { sha: "new-sha" } }));
     vi.stubGlobal("fetch", fetchMock);
     const authorization = "******";
     const response = await worker.fetch(
@@ -162,7 +163,7 @@ describe("MyVault API Worker", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, created: false });
+    expect(await response.json()).toEqual({ ok: true, created: false, sha: "new-sha" });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe(authorization);
     const [putUrl, putOptions] = fetchMock.mock.calls[1];
@@ -182,7 +183,7 @@ describe("MyVault API Worker", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response("{}", { status: 404 }))
-      .mockResolvedValueOnce(Response.json({ content: "created" }, { status: 201 }));
+      .mockResolvedValueOnce(Response.json({ content: { sha: "created-sha" } }, { status: 201 }));
     vi.stubGlobal("fetch", fetchMock);
     const response = await worker.fetch(
       makeRequest("save", { vault }, "******"),
@@ -190,7 +191,7 @@ describe("MyVault API Worker", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, created: true });
+    expect(await response.json()).toEqual({ ok: true, created: true, sha: "created-sha" });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [putUrl, putOptions] = fetchMock.mock.calls[1];
     expect(putUrl).toBe(CONTENTS_URL);
@@ -199,6 +200,55 @@ describe("MyVault API Worker", () => {
     expect(putBody.message).toBe("Create vault");
     expect(putBody.sha).toBeUndefined();
     expect(JSON.parse(decodeBase64(putBody.content))).toEqual(vault);
+  });
+
+  it("refuses to overwrite when expectedSha does not match the remote blob", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ sha: "remote-sha", content: "" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await worker.fetch(
+      makeRequest("save", { vault: { skills: ["local"] }, expectedSha: "browser-sha" }, "******"),
+      {}
+    );
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: "The vault on GitHub has newer changes.",
+      code: "conflict",
+      sha: "remote-sha"
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves when expectedSha matches and overwrites only when force is set", async () => {
+    const matched = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ sha: "same-sha" }))
+      .mockResolvedValueOnce(Response.json({ content: { sha: "after-match" } }));
+    vi.stubGlobal("fetch", matched);
+    const matchedResponse = await worker.fetch(
+      makeRequest("save", { vault: { skills: ["kept"] }, expectedSha: "same-sha" }, "******"),
+      {}
+    );
+    expect(matchedResponse.status).toBe(200);
+    expect(await matchedResponse.json()).toEqual({ ok: true, created: false, sha: "after-match" });
+    expect(JSON.parse(matched.mock.calls[1][1].body).sha).toBe("same-sha");
+
+    const forced = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ sha: "remote-sha" }))
+      .mockResolvedValueOnce(Response.json({ content: { sha: "after-force" } }));
+    vi.stubGlobal("fetch", forced);
+    const forcedResponse = await worker.fetch(
+      makeRequest(
+        "save",
+        { vault: { skills: ["local"] }, expectedSha: "browser-sha", force: true },
+        "******"
+      ),
+      {}
+    );
+    expect(forcedResponse.status).toBe(200);
+    expect(await forcedResponse.json()).toEqual({ ok: true, created: false, sha: "after-force" });
+    expect(JSON.parse(forced.mock.calls[1][1].body).sha).toBe("remote-sha");
   });
 
   it("echoes the CORS origin for allowed origins and the default otherwise", async () => {

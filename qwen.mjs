@@ -99,7 +99,7 @@ export function createQwenController(app) {
       );
       app.applyLocalVault(
         next,
-        "AI changes applied locally. Save changes to sync with GitHub.",
+        "AI changes applied locally. Signed-in changes sync with GitHub automatically.",
       );
       memory.undo = {
         before,
@@ -110,7 +110,7 @@ export function createQwenController(app) {
       memory.selected.clear();
       memory.confirmed = false;
       memory.notice =
-        "AI changes applied locally. Save changes to sync with GitHub.";
+        "AI changes applied locally. Signed-in changes sync with GitHub automatically.";
     },
     undo() {
       if (!memory.undo) throw Error("There are no AI changes to undo.");
@@ -123,11 +123,11 @@ export function createQwenController(app) {
         );
       app.applyLocalVault(
         structuredClone(memory.undo.before),
-        "AI changes undone locally. Save changes to sync with GitHub.",
+        "AI changes undone locally. Signed-in changes sync with GitHub automatically.",
       );
       memory.undo = null;
       memory.notice =
-        "AI changes undone locally. Save changes to sync with GitHub.";
+        "AI changes undone locally. Signed-in changes sync with GitHub automatically.";
     },
   };
 }

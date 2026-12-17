@@ -116,7 +116,7 @@ export function createMomoController(app) {
       );
       app.applyLocalVault(
         next,
-        "MOMO changes applied locally. Save changes to sync with GitHub.",
+        "MOMO changes applied locally. Signed-in changes sync with GitHub automatically.",
       );
       memory.undo = {
         before,
@@ -127,7 +127,7 @@ export function createMomoController(app) {
       memory.selected.clear();
       memory.confirmed = false;
       memory.notice =
-        "MOMO changes applied locally. Save changes to sync with GitHub.";
+        "MOMO changes applied locally. Signed-in changes sync with GitHub automatically.";
     },
     undo() {
       if (!memory.undo) throw Error("There are no MOMO changes to undo.");
@@ -140,11 +140,11 @@ export function createMomoController(app) {
         );
       app.applyLocalVault(
         structuredClone(memory.undo.before),
-        "MOMO changes undone locally. Save changes to sync with GitHub.",
+        "MOMO changes undone locally. Signed-in changes sync with GitHub automatically.",
       );
       memory.undo = null;
       memory.notice =
-        "MOMO changes undone locally. Save changes to sync with GitHub.";
+        "MOMO changes undone locally. Signed-in changes sync with GitHub automatically.";
     },
   };
 }
@@ -157,7 +157,7 @@ export function mountMomoPanel(app, document) {
   panel.className = "qwen-panel";
   panel.setAttribute("aria-labelledby", "momo-title");
   panel.setAttribute("aria-modal", "true");
-  panel.innerHTML = `<div class="qwen-shell"><header class="qwen-heading"><div><p class="eyebrow">Monthly Task assistant</p><h2 id="momo-title">Ask MOMO</h2></div><button class="dialog-close" id="momo-close" type="button" aria-label="Close MOMO">×</button></header><p class="qwen-intro">MOMO reads your Monthly Tasks only, including unsaved changes. She can list what is due and what is overtime, then propose a completion at the Hong Kong time you name. Nothing changes until you confirm. Press Save changes to sync with GitHub. MOMO 只讀取 Monthly Task。她可列出今日與逾期，並按你說的香港時間提出完成。確認後按 Save changes 才會同步 GitHub。</p><div class="qwen-scroll" id="momo-scroll"><div id="momo-conversation" role="log" aria-label="MOMO conversation" aria-live="polite" aria-relevant="additions text"></div><div id="momo-feedback" role="status" aria-live="polite"></div><div id="momo-quota" role="status"></div><div id="momo-proposals"></div></div><form class="qwen-composer" id="momo-form"><label for="momo-message">Message MOMO</label><textarea id="momo-message" rows="3" maxlength="4000" placeholder="Mark Weekly Exchange Report completed yesterday at 9:16am…" required></textarea><div class="qwen-composer-actions"><button class="button" id="momo-due" type="button">Due and overdue / 今日與逾期</button><span>Conversation stays in memory.</span><button class="button button-primary" type="submit" id="momo-send">Send</button></div></form></div>`;
+  panel.innerHTML = `<div class="qwen-shell"><header class="qwen-heading"><div><p class="eyebrow">Monthly Task assistant</p><h2 id="momo-title">Ask MOMO</h2></div><button class="dialog-close" id="momo-close" type="button" aria-label="Close MOMO">×</button></header><p class="qwen-intro">MOMO reads your Monthly Tasks only, including unsaved changes. She can list what is due and what is overtime, then propose a completion at the Hong Kong time you name. Nothing changes until you confirm. Signed-in changes then sync with GitHub automatically, and Save changes sends them immediately. MOMO 只讀取 Monthly Task。她可列出今日與逾期，並按你說的香港時間提出完成。確認後，已登入的變更會自動同步 GitHub；Save changes 會立即送出。</p><div class="qwen-scroll" id="momo-scroll"><div id="momo-conversation" role="log" aria-label="MOMO conversation" aria-live="polite" aria-relevant="additions text"></div><div id="momo-feedback" role="status" aria-live="polite"></div><div id="momo-quota" role="status"></div><div id="momo-proposals"></div></div><form class="qwen-composer" id="momo-form"><label for="momo-message">Message MOMO</label><textarea id="momo-message" rows="3" maxlength="4000" placeholder="Mark Weekly Exchange Report completed yesterday at 9:16am…" required></textarea><div class="qwen-composer-actions"><button class="button" id="momo-due" type="button">Due and overdue / 今日與逾期</button><span>Conversation stays in memory.</span><button class="button button-primary" type="submit" id="momo-send">Send</button></div></form></div>`;
   document.body.append(panel);
   const controller = createMomoController(app);
   const memory = controller.memory;
@@ -227,7 +227,7 @@ export function mountMomoPanel(app, document) {
         feedback.textContent = "This proposal is no longer valid. Ask MOMO again.";
         return;
       }
-      proposals.innerHTML = `<section aria-labelledby="momo-proposal-title"><h3 id="momo-proposal-title">Proposed changes</h3><p class="form-help">Nothing has changed yet. Choose the tasks to update. GitHub updates when you press Save changes.</p>${previews
+      proposals.innerHTML = `<section aria-labelledby="momo-proposal-title"><h3 id="momo-proposal-title">Proposed changes</h3><p class="form-help">Nothing has changed yet. Choose the tasks to update. After you apply, signed-in changes sync with GitHub automatically. Save changes sends them immediately.</p>${previews
         .map((operation, index) => {
           const rows =
             operation.type === "create"

@@ -23,11 +23,11 @@ MyVault OS is a multi-platform AI personal operating system, with a lightweight 
 - Build/Repair view with raw JSON access, validation, and one-click shape repair
 - GitHub OAuth popup sign-in, with API requests routed through the MyVault Worker
 - Vault stored as `vault.json` in the `myvault-data` GitHub repo (created automatically on first save)
-- Local cache in the browser — the app works offline and syncs when you save
+- Local cache in the browser — the app works offline. Signed-in edits sync to GitHub automatically, and a clean open tab refreshes from GitHub
 - Voice notes with the browser Web Speech API
 - Installable progressive web app for iPad and other devices
 - Vanilla HTML, CSS, and JavaScript; no build step or framework
-- Monthly Task workspace with date-safe Hong Kong scheduling, Excel preview/import, rollover, month-end recurring auto-generation (Hong Kong public-holiday aware), completion tracking, and local backup/restore
+- Monthly Task workspace with date-safe Hong Kong scheduling, Excel preview/import, rollover, month-end recurring auto-generation (Hong Kong public-holiday aware), completion tracking, local backup/restore, and automatic GitHub refresh when the signed-in tab is clean
 
 ## Vault shape
 
@@ -176,7 +176,7 @@ Built with Kimi + Qwen AI.
 
 ## Qwen assistant
 
-Use **Ask Qwen** in the utility bar after signing in with GitHub. The assistant receives a compact snapshot of the current local vault, including unsaved changes, and runs as a bounded agent: before its final answer it may issue up to **6 read-only `vault_search` calls** (matched against names/titles, statuses/levels, tags, URLs, notes, and IDs; at most 10 matches each with notes truncated to 300 characters), executed locally in the Worker and shown in the panel as search steps. The whole loop shares one **28-second budget** so it always finishes before the frontend aborts. It can answer questions or propose creates and updates for projects, skills, documents, and chats. Each proposal shows its fields or old/new differences. Choose operations, check the confirmation box, and press **Apply selected**. **Discard** changes nothing. **Undo last AI apply** is available while no newer vault edits have been made. Applying updates the local cache once; GitHub synchronization still requires the existing **Save changes** button.
+Use **Ask Qwen** in the utility bar after signing in with GitHub. The assistant receives a compact snapshot of the current local vault, including unsaved changes, and runs as a bounded agent: before its final answer it may issue up to **6 read-only `vault_search` calls** (matched against names/titles, statuses/levels, tags, URLs, notes, and IDs; at most 10 matches each with notes truncated to 300 characters), executed locally in the Worker and shown in the panel as search steps. The whole loop shares one **28-second budget** so it always finishes before the frontend aborts. It can answer questions or propose creates and updates for projects, skills, documents, and chats. Each proposal shows its fields or old/new differences. Choose operations, check the confirmation box, and press **Apply selected**. **Discard** changes nothing. **Undo last AI apply** is available while no newer vault edits have been made. Applying updates the local cache once. Signed-in changes sync to GitHub automatically about two seconds after the last edit. **Save changes** still sends them immediately. If GitHub has a newer `vault.json`, the page asks you to reload or overwrite.
 
 Conversation history is held in memory only and disappears on page reload. Context excludes vault metadata, cards, imported source paths, and unknown fields; note context is capped at 1,200 characters per item. Replies and operations are validated on the server and again before Apply. Updates use IDs and preserve creation times and fields outside the proposal. The assistant cannot delete records.
 
@@ -195,7 +195,7 @@ Paste the preview ID as `preview_id` next to the production `id` if you create o
 
 Use **Ask MOMO** in the utility bar after signing in with GitHub. MOMO is the Monthly Task assistant. She calls Grok (`grok-4.7` on `https://api.x.ai/v1`) through the Worker. The browser never receives `XAI_API_KEY`. She sees Monthly Tasks only: description, company, planning month, scheduled date, status, result notes, and completion time. Chats, documents, projects, and skills are not sent.
 
-She can list tasks due today and tasks that are overtime, and she can propose creates and updates. A completion must include `completedAt` at the Hong Kong time you name, such as yesterday 09:16. She cannot delete tasks or change the monthly-recurring flag. Proposals stay unapplied until you tick the confirmation and press **Apply selected**. GitHub still updates only when you press **Save changes**, using the GitHub sign-in already in this page. **Discard** changes nothing. **Undo last MOMO apply** is available until a newer vault edit.
+She can list tasks due today and tasks that are overtime, and she can propose creates and updates. A completion must include `completedAt` at the Hong Kong time you name, such as yesterday 09:16. She cannot delete tasks or change the monthly-recurring flag. Proposals stay unapplied until you tick the confirmation and press **Apply selected**. Signed-in changes then sync to GitHub automatically; **Save changes** sends them immediately. If GitHub has a newer `vault.json`, the page asks you to reload or overwrite instead of replacing it. **Discard** changes nothing. **Undo last MOMO apply** is available until a newer vault edit.
 
 Set the Worker secret and deploy before the live site can answer:
 
@@ -250,6 +250,33 @@ The **Monthly Task / 工作任務** view keeps recurring work in a separate task
 
 The browser parses Excel locally with SheetJS; workbook contents are not sent to the parser service. Reminders are in-app only (there are no closed-tab push notifications).
 
+### SOP · Vault sync / 金庫同步
+
+Do this while signed in with GitHub. The vault file is `vault.json` on `main` in `anthonymankaho/myvault-data`.
+
+1. Edit as usual. About 1.8 seconds after the last change, the page saves and `#sync-indicator` returns to **Connected to GitHub**. **Save changes** sends the current snapshot immediately.
+2. A clean tab reloads GitHub on boot, when the window regains focus, when the tab becomes visible, and about every 60 seconds while it stays visible. Focus and visibility checks wait at least 15 seconds between pulls. A matching blob SHA leaves the open view as it is.
+3. Use the header **Refresh** button to pull immediately. If this browser has unsaved edits, confirm before they are discarded.
+4. If GitHub changed while this browser still has unsaved edits, the page does not upload. The banner offers **Reload from GitHub / 從 GitHub 重新載入** (discard local edits) or **Overwrite GitHub / 覆寫 GitHub** (write the local copy). The same banner appears on boot when a dirty cache and a newer remote SHA both exist.
+5. External writers such as MOMO MCP commit `vault.json` on `main`. Leave the MyVault tab clean so the next refresh picks up Monthly Task counts.
+6. GitHub Pages serves the frontend from `main`. After a Worker change, deploy from `worker/` with `npm run deploy` so `/load` and `/save` return the blob `sha` and a stale `expectedSha` receives `409`.
+
+已登入 GitHub 時照下列步驟。金庫檔是 `anthonymankaho/myvault-data` 的 `main` 上的 `vault.json`。
+
+1. 照常修改。最後一次修改後約 1.8 秒，頁面會儲存，`#sync-indicator` 回到 **Connected to GitHub**。**Save changes** 會立即送出目前內容。
+2. 沒有未同步修改的分頁會在開啟時、視窗回到前景時、分頁變為可見時，以及保持可見時約每 60 秒重新載入 GitHub。前景與可見狀態的檢查至少間隔 15 秒。Blob SHA 相同時，開啟中的畫面保持不變。
+3. 標題列 **Refresh** 會立即拉取。若此瀏覽器有未儲存的修改，會先要求確認才捨棄。
+4. 若 GitHub 已更新而此瀏覽器仍有未儲存的修改，頁面不會上傳。橫幅提供 **Reload from GitHub / 從 GitHub 重新載入**（捨棄本機修改）或 **Overwrite GitHub / 覆寫 GitHub**（寫入本機副本）。開機時若本機快取仍是 dirty 且遠端 SHA 較新，也會出現同一橫幅。
+5. MOMO MCP 等外部工具會把 `vault.json` 提交到 `main`。讓 MyVault 分頁保持乾淨，下次重新整理就會帶入 Monthly Task 數字。
+6. GitHub Pages 從 `main` 提供前端。Worker 有改動時，在 `worker/` 執行 `npm run deploy`，讓 `/load` 與 `/save` 回傳 blob `sha`，過期的 `expectedSha` 則收到 `409`。
+
+### Processing status · 處理狀態 (2026-12-17, vault sync)
+
+- Signed-in clean tabs pull `vault.json` on focus, visibility, and a 60-second visible-tab interval. A matching blob SHA does not re-render.
+- Signed-in edits auto-save about 1.8 seconds after the last change. **Save changes** still saves immediately.
+- `/load` and `/save` return the GitHub blob `sha`. A save that sends `expectedSha` gets `409 conflict` when `main` has a newer file, unless the user chooses **Overwrite GitHub**.
+- Verified locally: `node --test test/app.test.cjs test/momo.test.mjs test/qwen.test.mjs` (66/66) and `npm test -- --run` in `worker` (118/118). Frontend goes live with the GitHub Pages push of this commit. Deploy the Worker from `worker/` before relying on the SHA check in production.
+
 ### Monthly recurring auto-generation
 
 Any task can be flagged **Monthly recurring / 每月重複** in the Add/Edit dialog (shown with a `↻ monthly` badge in the list). On app open near a month boundary — the last 2 days of a month plus the first 3 days of the next, Hong Kong time — the app automatically creates the next month's instance for each recurring task lineage:
@@ -258,7 +285,7 @@ Any task can be flagged **Monthly recurring / 每月重複** in the Add/Edit dia
 - The new date keeps the original day-of-month, clamped to the target month's length, then rolls forward to the next Hong Kong workday (Monday–Friday excluding public holidays, e.g. a day-6 anchor targeting February 2027 becomes `2027-02-10` because 6–7 February are the weekend and 8–9 February are Lunar New Year holidays).
 - The new task is `Not Started` with an empty Doc/Result, is itself flagged recurring so the chain continues, and carries `carriedFromTaskId` plus an `autoRecurring` source marker.
 
-Generation is idempotent: an existing instance of the same lineage in the target month prevents duplicates, so opening the app repeatedly in the window never creates copies. New tasks are local until you save, and a status-line notice reports how many tasks were created. The holiday table covers 2026 and 2027 (gazetted, gov.hk) and 2028 (estimate until gazetted — verify when published). The manual **Create Next Month / 建立下月** rollover uses the same workday logic.
+Generation is idempotent: an existing instance of the same lineage in the target month prevents duplicates, so opening the app repeatedly in the window never creates copies. New tasks are stored on this device at once; a signed-in browser syncs them on the next auto-save. A status-line notice reports how many tasks were created. The holiday table covers 2026 and 2027 (gazetted, gov.hk) and 2028 (estimate until gazetted — verify when published). The manual **Create Next Month / 建立下月** rollover uses the same workday logic.
 
 ### Worker configuration
 

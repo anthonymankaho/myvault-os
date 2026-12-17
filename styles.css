@@ -1039,6 +1039,42 @@ body.constellation-home .workspace {
 .sync-indicator[data-kind="pending"]:before {
   background: #e6c68b;
 }
+.sync-indicator[data-kind="conflict"]:before {
+  background: #e0a15a;
+}
+.refresh-button {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 6px 8px;
+}
+.refresh-button[hidden],
+.sync-conflict[hidden] {
+  display: none !important;
+}
+.sync-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -12px 0 22px;
+  padding: 12px 14px;
+  border: 1px solid #8a6840;
+  border-radius: 8px;
+  background: #2a2218;
+}
+.sync-conflict p {
+  margin: 0;
+  max-width: 640px;
+  color: #f0e2cc;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sync-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 main {
   max-width: 1400px;
   padding: 26px clamp(20px, 4vw, 56px) 18px;

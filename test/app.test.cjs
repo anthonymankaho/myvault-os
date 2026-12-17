@@ -131,6 +131,181 @@ test("signed-out changes stay local and do not call the remote API", async () =>
   assert.equal(w.elements.get("#save-button").disabled, true);
 });
 
+test("a signed-in edit waits about two seconds, then saves and shows GitHub as connected", async () => {
+  const w = workspace();
+  w.storage.set("myvault_token", "test-only");
+  let calls = 0;
+  let timer = null;
+  w.context.setTimeout = (fn, delay) => {
+    timer = { fn, delay };
+    return 7;
+  };
+  w.context.clearTimeout = () => {
+    timer = null;
+  };
+  w.context.calls = 0;
+  w.run(`
+    state.remoteSha = "base";
+    call = async (action, payload) => {
+      calls += 1;
+      assertPayload = payload;
+      return { sha: "saved-sha" };
+    };
+  `);
+  w.context.calls = calls;
+  w.run("markDirty();");
+  assert.equal(timer.delay, 1800);
+  assert.equal(w.run("calls"), 0);
+  await timer.fn();
+  assert.equal(w.run("calls"), 1);
+  assert.equal(w.run("assertPayload.expectedSha"), "base");
+  assert.equal(w.run("assertPayload.force"), undefined);
+  assert.equal(w.run("state.dirty"), false);
+  assert.equal(w.run("state.remoteSha"), "saved-sha");
+  assert.equal(w.storage.get("myvault_remote_sha"), "saved-sha");
+  assert.equal(w.elements.get("#sync-indicator").textContent, "Connected to GitHub");
+});
+
+test("Save changes sends the current snapshot immediately and cancels the debounce", async () => {
+  const w = workspace();
+  w.storage.set("myvault_token", "test-only");
+  let timer = { id: 1 };
+  w.context.setTimeout = () => 1;
+  w.context.clearTimeout = () => {
+    timer = null;
+  };
+  w.run(`
+    state.remoteSha = "base";
+    call = async () => ({ sha: "now" });
+    markDirty();
+  `);
+  assert.ok(timer);
+  await w.run("saveVault()");
+  assert.equal(timer, null);
+  assert.equal(w.run("state.dirty"), false);
+  assert.equal(w.run("state.remoteSha"), "now");
+});
+
+test("an unchanged remote SHA does not re-render, and a new SHA updates tasks", async () => {
+  const w = workspace();
+  w.storage.set("myvault_token", "test-only");
+  w.context.rendered = 0;
+  w.run(`
+    render = () => { rendered += 1; };
+    state.remoteSha = "same";
+    state.dirty = false;
+    state.vault = normalizeVault({ tasks: [{ id: "a", description: "one", planningMonth: "2026-12", company: "MPL", scheduledDate: "2026-12-01", status: "Not Started", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }] });
+    call = async () => ({ sha: "same", vault: { tasks: [{ id: "a", description: "changed", planningMonth: "2026-12", company: "MPL", scheduledDate: "2026-12-01", status: "Not Started", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }] } });
+  `);
+  await w.run("loadVault({ silent: true })");
+  assert.equal(w.run("rendered"), 0);
+  assert.equal(w.run("state.vault.tasks[0].description"), "one");
+  w.run(`
+    rendered = 0;
+    call = async () => ({ sha: "next", vault: { tasks: [
+      { id: "a", description: "one", planningMonth: "2026-12", company: "MPL", scheduledDate: "2026-12-01", status: "Not Started", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+      { id: "b", description: "two", planningMonth: "2026-12", company: "GPL", scheduledDate: "2026-12-02", status: "Not Started", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }
+    ] } });
+  `);
+  await w.run("loadVault({ silent: true })");
+  assert.equal(w.run("rendered"), 1);
+  assert.equal(w.run("state.vault.tasks.length"), 2);
+  assert.equal(w.run("state.remoteSha"), "next");
+});
+
+test("auto refresh is throttled and skipped while the tab is hidden or the vault is dirty", async () => {
+  const w = workspace();
+  w.storage.set("myvault_token", "test-only");
+  w.context.loads = 0;
+  w.context.document.visibilityState = "visible";
+  w.run(`
+    state.dirty = false;
+    state.remoteSha = "same";
+    state.lastAutoRefreshAt = 0;
+    call = async () => { loads += 1; return { sha: "same", vault: state.vault }; };
+  `);
+  await w.run("requestAutoRefresh()");
+  assert.equal(w.run("loads"), 1);
+  await w.run("requestAutoRefresh()");
+  assert.equal(w.run("loads"), 1);
+  w.run("state.lastAutoRefreshAt = 0; state.dirty = true;");
+  await w.run("requestAutoRefresh()");
+  assert.equal(w.run("loads"), 1);
+  w.run("state.dirty = false; document.visibilityState = 'hidden';");
+  await w.run("requestAutoRefresh()");
+  assert.equal(w.run("loads"), 1);
+  assert.equal(w.run("AUTO_REFRESH_INTERVAL_MS"), 60000);
+});
+
+test("a conflict does not upload local edits, and overwrite sends force", async () => {
+  const w = workspace();
+  w.storage.set("myvault_token", "test-only");
+  w.run(`
+    state.remoteSha = "base";
+    state.vault.projects.push({ name: "Local edit" });
+    sent = null;
+    call = async (action, payload) => {
+      sent = payload;
+      const error = new Error("The vault on GitHub has newer changes.");
+      error.status = 409;
+      error.code = "conflict";
+      throw error;
+    };
+    markDirty();
+  `);
+  await w.run("saveVault()");
+  assert.equal(w.run("state.dirty"), true);
+  assert.equal(w.run("state.conflict"), true);
+  assert.equal(w.run("sent.force"), undefined);
+  assert.equal(w.run("sent.expectedSha"), "base");
+  assert.equal(w.run("state.vault.projects.at(-1).name"), "Local edit");
+  assert.equal(w.elements.get("#sync-conflict").hidden, false);
+  w.run(`
+    call = async (action, payload) => { sent = payload; return { sha: "forced" }; };
+  `);
+  await w.run("saveVault({ force: true })");
+  assert.equal(w.run("sent.force"), true);
+  assert.equal(w.run("state.dirty"), false);
+  assert.equal(w.run("state.conflict"), false);
+  assert.equal(w.run("state.remoteSha"), "forced");
+  assert.equal(w.elements.get("#sync-indicator").textContent, "Connected to GitHub");
+});
+
+test("a dirty boot checks GitHub and warns when the remote SHA moved", async () => {
+  const w = workspace();
+  w.storage.set("myvault_token", "test-only");
+  w.run(`
+    state.remoteSha = "base";
+    state.dirty = true;
+    state.vault = normalizeVault({ tasks: [{ id: "local", description: "local only", planningMonth: "2026-12", company: "MPL", scheduledDate: "2026-12-01", status: "Not Started", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }] });
+    call = async () => ({ sha: "remote", vault: { tasks: [{ id: "remote", description: "from github", planningMonth: "2026-12", company: "GPL", scheduledDate: "2026-12-03", status: "Not Started", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }] } });
+  `);
+  await w.run("probeDirtyRemote()");
+  assert.equal(w.run("state.conflict"), true);
+  assert.equal(w.run("state.dirty"), true);
+  assert.equal(w.run("state.vault.tasks[0].description"), "local only");
+  assert.equal(w.elements.get("#sync-conflict").hidden, false);
+});
+
+test("a dirty boot uploads when the remote SHA is still the loaded baseline", async () => {
+  const w = workspace();
+  w.storage.set("myvault_token", "test-only");
+  w.run(`
+    state.remoteSha = "base";
+    state.dirty = true;
+    state.vault = normalizeVault({ tasks: [{ id: "local", description: "local only", planningMonth: "2026-12", company: "MPL", scheduledDate: "2026-12-01", status: "Not Started", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }] });
+    call = async (action, payload) => {
+      if (action === "load") return { sha: "base", vault: { tasks: [] } };
+      return { sha: "after", created: false };
+    };
+  `);
+  await w.run("probeDirtyRemote()");
+  assert.equal(w.run("state.conflict"), false);
+  assert.equal(w.run("state.dirty"), false);
+  assert.equal(w.run("state.remoteSha"), "after");
+  assert.equal(w.elements.get("#sync-indicator").textContent, "Connected to GitHub");
+});
+
 test("imported metadata and custom statuses are preserved", () => {
   const w = workspace();
   assert.equal(

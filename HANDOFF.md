@@ -67,7 +67,21 @@
 - Real-Chrome: galaxy **37/37** (render, controls, search→task dialog, drag orbit, 3× enter/leave leak-free, blocked-3D fallback, 390px mobile, zero errors); reveal console + shells **27/27**.
 - Live probes: reveal 401 without auth / 200 owner-only for gpl/eic/mpl (values never logged); all three codes unlock the real systems; Pages serves the latest `app.js`, shells, and `constellation-systems.mjs`.
 
-## 7. Key URLs (verified live)
+## 7. SOP · Vault sync / 金庫同步 (2026-12-17)
+
+Read this with README → **SOP · Vault sync / 金庫同步** and the 2026-12-17 processing status.
+
+- Signed-in edits save about 1.8 seconds after the last change. **Save changes** sends immediately. `#sync-indicator` returns to **Connected to GitHub**.
+- A clean tab pulls `vault.json` on boot, focus, visibility, and about every 60 seconds while visible. Focus and visibility wait at least 15 seconds. A matching blob SHA does not re-render.
+- Header **Refresh** pulls immediately and asks before discarding unsaved edits.
+- If GitHub moved while local edits are still dirty, the page does not upload. Choose **Reload from GitHub / 從 GitHub 重新載入** or **Overwrite GitHub / 覆寫 GitHub**. Boot with `myvault_pending_changes=1` and a newer remote SHA shows the same banner.
+- The browser stores the loaded blob SHA in `localStorage` key `myvault_remote_sha`. `/load` and `/save` return `sha`. Save sends `expectedSha`. Mismatch without `force: true` is HTTP 409 and does not PUT.
+- MOMO MCP and other writers commit `myvault-data` `vault.json` on `main`. Leave the MyVault tab clean so the next refresh updates Monthly Task counts.
+- Pages follows `main`. Worker SHA checks go live only after `npm run deploy` from `worker/`.
+
+已登入的修改約在 1.8 秒後自動儲存，**Save changes** 會立即送出。乾淨分頁會在開啟、回到前景、變為可見，以及可見時約每 60 秒拉取 `vault.json`。SHA 相同則不重繪。GitHub 較新而本機仍有修改時不會上傳，改由橫幅選擇重新載入或覆寫。前端隨 `main` 上 Pages；SHA 檢查要在 `worker/` 執行 `npm run deploy` 後才在線上生效。
+
+## 8. Key URLs (verified live)
 - MyVault OS: https://anthonymankaho.github.io/myvault-os/
 - Accounting / Owner Console: https://anthonymankaho.github.io/myvault-os/#accounting
 - Auditor portal: https://anthonymankaho.github.io/auditor-portal/

@@ -294,6 +294,18 @@ async function handleAuth(payload, env, origin) {
   }
 }
 
+function conflictResponse(origin, sha) {
+  return jsonResponse(
+    {
+      error: "The vault on GitHub has newer changes.",
+      code: "conflict",
+      sha: sha ?? null
+    },
+    409,
+    origin
+  );
+}
+
 async function handleLoad(authorization, origin) {
   try {
     const response = await fetch(GITHUB_CONTENTS_URL, {
@@ -301,14 +313,21 @@ async function handleLoad(authorization, origin) {
     });
 
     if (response.status === 404) {
-      return jsonResponse({ vault: DEFAULT_VAULT }, 200, origin);
+      return jsonResponse({ vault: DEFAULT_VAULT, sha: null }, 200, origin);
     }
     if (!response.ok) {
       return errorResponse("GitHub vault request failed.", 502, origin);
     }
 
     const file = await response.json();
-    return jsonResponse({ vault: decodeBase64Json(file.content) }, 200, origin);
+    return jsonResponse(
+      {
+        vault: decodeBase64Json(file.content),
+        sha: typeof file.sha === "string" && file.sha ? file.sha : null
+      },
+      200,
+      origin
+    );
   } catch {
     return errorResponse("GitHub vault response was invalid.", 502, origin);
   }
@@ -332,6 +351,18 @@ async function handleSave(payload, authorization, origin) {
       return errorResponse("GitHub vault response did not include a file SHA.", 502, origin);
     }
 
+    // expectedSha is the blob SHA the browser last loaded. Clients that omit it
+    // keep the previous last-write-wins behavior. force writes the local copy
+    // onto the current remote blob SHA after the user chooses Overwrite.
+    const force = payload.force === true;
+    if (Object.prototype.hasOwnProperty.call(payload, "expectedSha") && !force) {
+      const expected = payload.expectedSha == null || payload.expectedSha === ""
+        ? null
+        : String(payload.expectedSha);
+      const actual = file ? file.sha : null;
+      if (expected !== actual) return conflictResponse(origin, actual);
+    }
+
     const putBody = {
       message: file ? "Update vault" : "Create vault",
       content: encodeBase64Utf8(JSON.stringify(payload.vault, null, 2))
@@ -349,11 +380,16 @@ async function handleSave(payload, authorization, origin) {
       body: JSON.stringify(putBody)
     });
 
+    if (putResponse.status === 409) return conflictResponse(origin, file ? file.sha : null);
     if (putResponse.status !== 200 && putResponse.status !== 201) {
       return errorResponse("GitHub vault update failed.", 502, origin);
     }
 
-    return jsonResponse({ ok: true, created: !file }, 200, origin);
+    const saved = await putResponse.json().catch(() => ({}));
+    const sha = typeof saved?.content?.sha === "string" && saved.content.sha
+      ? saved.content.sha
+      : null;
+    return jsonResponse({ ok: true, created: !file, sha }, 200, origin);
   } catch {
     return errorResponse("GitHub vault update failed.", 502, origin);
   }
