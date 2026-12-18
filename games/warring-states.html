@@ -100,6 +100,10 @@
       .city-label { font-family: var(--serif); font-size: 12px; fill: var(--text); paint-order: stroke; stroke: #0c1210; stroke-width: 3px; pointer-events: none; }
       .city-label-leader { fill: none; stroke: #e8dcc0; stroke-opacity: .36; stroke-width: .9; pointer-events: none; }
       .city-troops { font-size: 8.5px; fill: var(--muted); paint-order: stroke; stroke: #0c1210; stroke-width: 2.5px; pointer-events: none; }
+      .war-grid { max-width: 100%; display: block; border-radius: 10px; }
+      .war-grid .hex-cell { cursor: pointer; transition: fill .12s, stroke .12s; }
+      .war-grid .hex-unit:hover { filter: brightness(1.12) drop-shadow(0 2px 3px #000b); }
+      .war-grid .hex-unit:focus-visible { outline: none; filter: brightness(1.18) drop-shadow(0 0 3px #fff0ad); }
 
       .side { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--ink2); }
       .tabs { display: flex; border-bottom: 1px solid var(--line); overflow-x: auto; }

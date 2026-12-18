@@ -123,8 +123,13 @@ Portrait expansion / 肖像擴充完成: The roster contains 409 officers, and c
 
 - User-requested implementation WRITTEN / 實作完成待部署驗收 · New-game setup assigns one state to Player and each other state to local strategy AI, DeepSeek Flash, or DeepSeek V4 Pro. DeepSeek returns a bounded high-level objective; the game engine still executes validated actions. `DEEPSEEK_API_KEY` was updated as a Worker Secret (secret value not stored in repository). Worker route and game UI are local changes; `node --check` for changed JavaScript, `git diff --check`, and `npx wrangler deploy --dry-run` passed. No API request, game/browser test, Worker code deployment, or Git push was performed. Qwen Token Plan is not eligible for this custom-app API flow; Qwen integration would require Pay-as-you-go. Before live use: obtain approval to deploy Worker code and publish the game, then verify one DeepSeek faction turn and local-AI fallback/settings save behavior.
 
+### Tactical battle redesign / 戰棋改版
+
+- User-requested implementation WRITTEN / verification pending · `games/ws-hexbattle.mjs` now uses square-grid neighbors and Manhattan range for gameplay. `games/ws-ui.mjs` renders square terrain cells and per-type beveled SVG miniatures. When city defense reaches 0, the fort leaves the attack-target list and becomes reachable for movement/occupation; direct attacks against a breached fort are ignored. Also guarded council deployment for field battles with no fort. `games/WARRING-STATES.md` updated. `node --check games/ws-ui.mjs`, `node --check games/ws-hexbattle.mjs`, and `git diff --check` passed. The full test suite and browser siege flow were not run; do not mark this visually or behaviorally verified yet. Do not push or publish without approval.
+
 ## Next step / 下一步
-1. Do not generate more portraits. The roster files and `OFFICER_PORTRAITS` are complete.
-2. Only if Anthony asks: serve `games/warring-states.html` over HTTP, open the career card and the officer detail modal for 伍子胥 `wuzixu`, and confirm the initials fallback still shows when that image request fails. Record the evidence here. Do not mark this done before that browser pass.
-3. Leave 公子虔 `gongziqian` as the cheek-scar portrait unless Anthony asks for another attempt.
-4. Per-faction DeepSeek control is implemented locally; do not push or publish it until Anthony approves. Then run the Worker deploy and browser/game verification listed above.
+1. Verify square-grid movement/range and breach-to-occupation behavior with targeted fixtures and a browser siege flow; record command/browser evidence before marking complete.
+2. Do not generate more portraits. The roster files and `OFFICER_PORTRAITS` are complete.
+3. Only if Anthony asks: serve `games/warring-states.html` over HTTP, open the career card and the officer detail modal for 伍子胥 `wuzixu`, and confirm the initials fallback still shows when that image request fails. Record the evidence here. Do not mark this done before that browser pass.
+4. Leave 公子虔 `gongziqian` as the cheek-scar portrait unless Anthony asks for another attempt.
+5. Per-faction DeepSeek control is implemented locally; do not push or publish it until Anthony approves. Then run the Worker deploy and browser/game verification listed above.

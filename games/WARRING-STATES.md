@@ -35,7 +35,7 @@ Game State is the single source of truth; the UI only renders it and calls engin
 | `ws-util.mjs` | Seeded RNG (mulberry32), clamp/round/jitter, calendar helpers |
 | `ws-engine.mjs` | State creation, turn flow, economy, domestic, personnel, armies/logistics, intelligence, troop composition, victory |
 | `ws-battle.mjs` | Turn-based tactical battle: tactics, terrain, supply, morale, wall, weather, duels; calculated outcome + controlled randomness |
-| `ws-hexbattle.mjs` | **Hex war-chess (戰棋) battlefield layer** (RTK6-style, original): hex grid + terrain tiles, per-type unit tokens with move points / range / ZOC, fort (city wall) breach & occupation, commander duels, supply/morale ticks; aggregates synced back to the strategic battle |
+| `ws-hexbattle.mjs` | **Square-grid war-chess (戰棋) battlefield layer** (RTK6-style, original): square terrain tiles, troop-type miniatures, move points / range / ZOC, fort (city wall) breach & occupation, commander duels, supply/morale ticks; aggregates synced back to the strategic battle |
 | `ws-ai.mjs` | Score-based AI: candidate → evaluate → score → strategic modifier → risk → execute |
 | `ws-diplomacy.mjs` | gift/alliance/nap/trade/threaten/persuade/coalition/break/aid/surrender; affinity-gated (alliance needs 好感>80) |
 | `ws-court.mjs` | **Court system (v2)**: Zhou ranks 爵位 (ruler-only bonus 王+10/公+7/伯+5/侯+3), 10-grade court offices 官階 (holder bonus +1…+10, slots, fees), affinity tiers 好感度 (同盟>80/普通>50/險惡>30/敵對>10/≤10戰爭), 天子令 (公敵/封爵/收稅, Zhou-player-only with cooldowns), `refreshStats` recomputes effective stats from `baseStats` (cap 100) |
@@ -43,13 +43,20 @@ Game State is the single source of truth; the UI only renders it and calls engin
 | `ws-save.mjs` | Full-state serialize/validate/deserialize; 9 manual slots + separate autosave; export/import JSON |
 | `ws-ui.mjs` + `warring-states.html` | SVG strategic map over an **original antique geographic base map** (coast/Bohai/Yellow/East seas; 河水/江水/淮水/濟水/渭水/汾水/漢水; 雲夢澤/洞庭/彭蠡澤/具區; 太行/秦嶺/泰山/華山/巫山/燕山), panels, dialogs, battle screen, save/load, help |
 
+### Tactical board update / 戰棋改版
+
+- The tactical board is a 13×9 square grid with four-direction movement and Manhattan range. Legacy `hex*` exports remain for older callers; gameplay uses `grid*` helpers.
+- Each troop type renders as an original, beveled SVG miniature with its own silhouette (horse, bow/crossbow, chariot, ship, spear/guard). No external art or runtime dependencies.
+- At city defense 0, the gate is a reachable movement tile and is no longer an attack target. Moving an attacker onto it concludes the siege and captures the city. Direct attacks against a breached fort are ignored.
+- Field-battle council deployment now safely handles battles without a city fort.
+
 ## Core rules
 
 - **Turn = one month.** Player commands → End Turn → AI states act → events → upkeep (income/consumption/growth/loyalty/aging) → marches arrive → battles → next player phase.
 - **Domestic** (each consumes one officer action/turn): 開墾/商業/城防/治安/訓練/徵兵/賑濟. Gains scale with 政治/統率/武力/魅力 and traits (屯田×1.5, 築城×1.5, 商才×1.5, 兵家×1.5, 法家+15%).
 - **Troop cap = RECRUITMENT limit, not garrison limit.** `troopCap = population × 20%`. New recruitment can never push troops above it (the math accounts for population shrinking as you recruit). Existing garrison — historical standing armies, reinforcements, captured troops merged in — **may exceed** 20%; it is never force-disbanded.
 - **Troop types (兵種)** with attack/defense/cost/terrain: 步兵 1.0/1.0, 騎兵 1.3/0.8 (plain↑), 弩兵 1.15/1.15 (pass↑), 車兵 1.25/0.9 (Spring-Autumn plain↑), 水軍 1.0/1.05 (river↑), 銳士 1.35/1.25 (elite, costly). **State-specific special troops (特殊兵種, user-specified ratings)**: 周「近」9 (royal guards), 秦「胡」6 (Hu cavalry) +「射」7 (archers, range 2), 趙「胡」6, 韓/魏/齊「戈」5 (halberdiers), 楚「卒」6 (Chu levy). Each is recruitable only by its listed states and appears in that state's starting composition. Composition is conserved through recruitment, marches, merges and battle losses; battle damage is weighted by each side's composition and terrain.
-- **Battle** is calculated, not pure RNG: troop size × commander leadership × morale × training × tactic × terrain × supply × wall × weather × troop-type × ±15% jitter. Player-involved battles open a **hex war-chess battlefield** (`ws-hexbattle.mjs`): units split by troop type, hex move points / range (crossbow 2) / ZOC, terrain tiles, fort breach then occupation = capture, duels, supply/morale ticks; a 快速結算 button auto-resolves. AI-vs-AI auto-resolves. Duels, wall breach, starvation and routs modelled.
+- **Battle** is calculated, not pure RNG: troop size × commander leadership × morale × training × tactic × terrain × supply × wall × weather × troop-type × ±15% jitter. Player-involved battles open a **square-grid war-chess battlefield** (`ws-hexbattle.mjs`): units split by troop type, square movement / range (crossbow 2) / ZOC, terrain tiles, fort breach then occupation = capture, duels, supply/morale ticks; each troop type has a distinct miniature. A breached fort is a movement destination and is removed from attack targets. A 快速結算 button auto-resolves. AI-vs-AI auto-resolves. Duels, wall breach, starvation and routs modelled.
 - **Victory**: own every active city (unification). **Defeat**: lose all cities.
 
 ## Court upgrade (v2, 2026-12-16)
@@ -65,7 +72,7 @@ Game State is the single source of truth; the UI only renders it and calls engin
 
 ## RTK8 battle parity + economy scale (2026-12-16)
 
-- **Per-general units**: hex units are troop-type chunks led by officers (lead desc → biggest chunk); leftover officers become **vice-generals** (≤2/unit, ¼ stats summed into the unit, traits shared). `syncAggregates` rebuilds army/city comp from live units.
+- **Per-general units**: square-grid units are troop-type chunks led by officers (lead desc → biggest chunk); leftover officers become **vice-generals** (≤2/unit, ¼ stats summed into the unit, traits shared). `syncAggregates` rebuilds army/city comp from live units.
 - **Interactive duels 單挑**: stance triangle 猛攻>佯攻>固守>猛攻; HP 100 each, 3 rounds; KO routs the loser unit (officer wounded 3); AI may challenge adjacent player commanders.
 - **Council 軍議**: player battles open in a deployment phase (att cols 0–2 / def cols 10–12) with policy choice: 全軍突擊 (+8% dmg dealt) / 穩守陣腳 (−8% dmg taken) / 計略先聲 (enemy morale −8 at start).
 - **Ambush 埋伏**: hide in forest/mountain (consumes action); invisible to enemy targeting/ZOC/render; first strike reveals at ×1.3; enemy moving adjacent reveals; AI defenders ambush at 30%.
@@ -84,21 +91,21 @@ Game State is the single source of truth; the UI only renders it and calls engin
 ## P1 fixes (2026-12-16)
 
 - **Vice-generals playable**: military modal now has a vice checkbox list (each shows its cap); army cap = commander + vices; AI attacks/reinforcements auto-attach up to 2 vices.
-- **Defender field cap + militia**: at battle creation the garrison splits into field army (sum of defender officers' caps, min 5,000) and militia; militia returns to the garrison on successful defense/retreat and disperses on capture. Keeps sieges winnable in both hex and auto-resolve layers.
+- **Defender field cap + militia**: at battle creation the garrison splits into field army (sum of defender officers' caps, min 5,000) and militia; militia returns to the garrison on successful defense/retreat and disperses on capture. Keeps sieges winnable in both square-grid and auto-resolve layers.
 - **Duel result names** survive KO (names/sides stored on the duel object, not looked up from routed units).
 
 ## P2 (2026-12-16)
 
 - **AI son-holder commands**: Zhou and emperor AI use 收稅 when gold-poor, 封爵 on the friendliest sub-王 state, 公敵 on a weaker war enemy (50%/turn gate, per-holder cooldowns). `zhouCommand(state, cmd, target, holderKey)` now takes an explicit holder.
 - **Vassal rebellion 臣服叛離**: after 3 turns of vassalage, a vassal breaks free (war, affinity 25) if affinity <20 or its power >1.2× the overlord's; a dead overlord frees vassals immediately. Checked each upkeep (`checkRebellions`).
-- **Hex tactics + weather 戰棋戰法+天氣**: per-attack tactics 強攻/突擊/火攻/計略 with the strategic formula's multipliers (charge self-loss + counter ×1.2, fire weather/terrain gates, stratagem int duel); weather now matters on the hex board; AI picks tactics heuristically; tactic buttons appear when a target is selected.
+- **Square-grid tactics + weather 戰棋戰法+天氣**: per-attack tactics 強攻/突擊/火攻/計略 with the strategic formula's multipliers (charge self-loss + counter ×1.2, fire weather/terrain gates, stratagem int duel); weather now matters on the square board; AI picks tactics heuristically; tactic buttons appear when a target is selected.
 
 ## P3 field battles 野戰 (2026-12-16)
 
 - Hostile armies (war flag or affinity ≤30) traversing the **same edge in opposite directions** meet mid-route at turn resolution (`resolveArrivals` pre-pass) → `battle.kind="field"` with two army refs, no city.
-- Player-involved → fort-less hex battle (council deployment, tactics, weather, ambush, co-op, duels all apply); win = annihilation or morale rout. AI-vs-AI → strategic auto-resolve with wall factor 1.
+- Player-involved → fort-less square-grid battle (council deployment, tactics, weather, ambush, co-op, duels all apply); win = annihilation or morale rout. AI-vs-AI → strategic auto-resolve with wall factor 1.
 - Aftermath: winner re-enters `state.armies` and continues its original march; loser routs (officers captured by winner); retreat merges the attacker home and the defender marches on.
-- `battleRound`/`autoTactic`/`syncAggregates`/hex layer parameterized via a `def = city ?? defArmy` accessor; UI shows 野戰 label and 無城壘 pill.
+- `battleRound`/`autoTactic`/`syncAggregates`/square-grid layer parameterized via a `def = city ?? defArmy` accessor; UI shows 野戰 label and 無城壘 pill.
 
 ## P3 debates 舌戰 (2026-12-16)
 
@@ -110,7 +117,7 @@ Game State is the single source of truth; the UI only renders it and calls engin
 
 - **Shipyards**: navy has `riverOnly: true` — recruitable only at river-terrain cities; recruit modal disables it elsewhere with a 限水鄉 pill.
 - **River crossing**: attacking a river-terrain city with <30% navy → arriving army morale −10 (渡河受擊); ≥30% crosses clean.
-- **Naval battles**: `battle.naval` when a field encounter involves navy on either side (or a siege at a river city); hex grid biases to water tiles; header shows 水戰.
+- **Naval battles**: `battle.naval` when a field encounter involves navy on either side (or a siege at a river city); square grid biases to water tiles; header shows 水戰.
 - **Naval tactics**: navy units on water tiles gain 衝撞 (ram ×1.4, self-loss 1%, counters ×1.1) and 火船 (fireship ×1.8 vs navy / ×1.2 otherwise, weather.fire-gated, fail ×0.25); `hexTacticOptions` gates the buttons; AI uses them at 40%.
 
 ## Officer sim C1 — career core + lord tasks (2026-12-16)

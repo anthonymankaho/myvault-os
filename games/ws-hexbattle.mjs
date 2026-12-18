@@ -1,6 +1,6 @@
-// Warring States — hex-grid tactical battle layer (war-chess / 戰棋, RTK6-style
+// Warring States — square-grid tactical battle layer (war-chess / 戰棋, RTK6-style
 // but original). Sits on top of the strategic battle: units are split from each
-// side's troop composition, move/attack on a hex field with terrain, ZOC,
+// side's troop composition, move/attack on a square field with terrain, ZOC,
 // morale, supply and a fort (city wall). Aggregates are synced back to
 // battle.army / city so the strategic engine, saves and tests stay consistent.
 
@@ -8,13 +8,30 @@ import { TROOP_TYPES, TERRAIN_EFFECTS } from "./ws-data.mjs";
 import { clamp, round, chance, jitter, randomInt } from "./ws-util.mjs";
 import { traitMult, setTroops } from "./ws-engine.mjs";
 
-export const HEX_COLS = 13;
-export const HEX_ROWS = 9;
+export const GRID_COLS = 13;
+export const GRID_ROWS = 9;
+export const GRID_CELL_SIZE = 48;
+export const GRID_MARGIN = 12;
+// Keep these exports for older callers; battles now use square-grid helpers.
+export const HEX_COLS = GRID_COLS;
+export const HEX_ROWS = GRID_ROWS;
 export const HEX_SIZE = 26;
 
+const SQUARE_NB = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+export function gridNeighbors(c, r) {
+  return SQUARE_NB.map(([dc, dr]) => [c + dc, r + dr]).filter(([c2, r2]) => c2 >= 0 && c2 < GRID_COLS && r2 >= 0 && r2 < GRID_ROWS);
+}
+export function gridPixel(c, r) {
+  return { x: GRID_MARGIN + (c + 0.5) * GRID_CELL_SIZE, y: GRID_MARGIN + (r + 0.5) * GRID_CELL_SIZE };
+}
+export function gridDist(c1, r1, c2, r2) {
+  return Math.abs(c1 - c2) + Math.abs(r1 - r2);
+}
+
+// Legacy geometry helpers remain available to older callers and data tools.
 const EVEN_NB = [[1, 0], [-1, 0], [0, -1], [-1, -1], [0, 1], [-1, 1]];
 const ODD_NB = [[1, 0], [-1, 0], [1, -1], [0, -1], [1, 1], [0, 1]];
-
 export function hexNeighbors(c, r) {
   const d = (r & 1) ? ODD_NB : EVEN_NB;
   return d.map(([dc, dr]) => [c + dc, r + dr]).filter(([c2, r2]) => c2 >= 0 && c2 < HEX_COLS && r2 >= 0 && r2 < HEX_ROWS);
@@ -71,13 +88,13 @@ export function createHexBattle(state, battle) {
     policy: null, duel: null,
     selected: null, reachable: [], targets: [], log: [],
     concluded: false, result: null, retreat: false, starving: 0, naval: !!battle.naval,
-    fort: city ? { c: HEX_COLS - 2, r: Math.floor(HEX_ROWS / 2), defense: city.defense } : null,
+    fort: city ? { c: GRID_COLS - 2, r: Math.floor(GRID_ROWS / 2), defense: city.defense } : null,
     maxRounds: 10,
     playerSide: battle.playerAttacker ? "att" : "def",
   };
-  for (let r = 0; r < HEX_ROWS; r++) {
+  for (let r = 0; r < GRID_ROWS; r++) {
     const row = [];
-    for (let c = 0; c < HEX_COLS; c++) row.push(terrainFor(state, battle.naval ? "river" : (city?.terrain ?? "plain")));
+    for (let c = 0; c < GRID_COLS; c++) row.push(terrainFor(state, battle.naval ? "river" : (city?.terrain ?? "plain")));
     hb.grid.push(row);
   }
   if (hb.fort) hb.grid[hb.fort.r][hb.fort.c] = city.terrain === "pass" ? "pass" : "plain";
@@ -108,8 +125,8 @@ export function createHexBattle(state, battle) {
     }
     if (mine[0]) mine[0].isCmd = true;
   };
-  buildSide("att", army.comp, [army.commander, ...(army.officers || []).filter((id) => id !== army.commander)], army.troops, (i) => [0, clamp(1 + i * 2, 0, HEX_ROWS - 1)]);
-  buildSide("def", defSide.comp, [battle.defenderCommander?.id, ...(defSide.officers || []).filter((id) => id !== battle.defenderCommander?.id)].filter(Boolean), defSide.troops, (i) => [HEX_COLS - 3, clamp(1 + i * 2, 0, HEX_ROWS - 1)]);
+  buildSide("att", army.comp, [army.commander, ...(army.officers || []).filter((id) => id !== army.commander)], army.troops, (i) => [0, clamp(1 + i * 2, 0, GRID_ROWS - 1)]);
+  buildSide("def", defSide.comp, [battle.defenderCommander?.id, ...(defSide.officers || []).filter((id) => id !== battle.defenderCommander?.id)].filter(Boolean), defSide.troops, (i) => [GRID_COLS - 3, clamp(1 + i * 2, 0, GRID_ROWS - 1)]);
   hb.log.push(`戰棋戰場：${city?.name ?? "野戰"}。${battle.weather.name}。攻方自左入，${city ? "守方護城壘" : "守方自右入"}。`);
   syncAggregates(state, hb);
   return hb;
@@ -155,7 +172,7 @@ export function syncAggregates(state, hb) {
 }
 
 const unitAt = (hb, c, r) => hb.units.find((u) => u.c === c && u.r === r && u.troops > 0);
-const adjacentEnemy = (hb, u) => hexNeighbors(u.c, u.r).some(([c, r]) => { const t = unitAt(hb, c, r); return t && t.side !== u.side && !t.hidden; });
+const adjacentEnemy = (hb, u) => gridNeighbors(u.c, u.r).some(([c, r]) => { const t = unitAt(hb, c, r); return t && t.side !== u.side && !t.hidden; });
 
 // ---- Ambush (埋伏): hide in forest/mountain; first strike reveals at ×1.3 ----
 export function hexHide(state, hb, u) {
@@ -170,7 +187,7 @@ export function hexHide(state, hb, u) {
 
 // Co-op attack (連攜): +15% per visible ally adjacent to the target, max 2.
 export function coopBonus(hb, u, target) {
-  const n = hexNeighbors(target.c, target.r).filter(([c, r]) => {
+  const n = gridNeighbors(target.c, target.r).filter(([c, r]) => {
     const a = unitAt(hb, c, r);
     return a && a.side === u.side && a.id !== u.id && !a.hidden;
   }).length;
@@ -178,7 +195,7 @@ export function coopBonus(hb, u, target) {
 }
 
 function revealAround(state, hb, mover) {
-  for (const [c, r] of hexNeighbors(mover.c, mover.r)) {
+  for (const [c, r] of gridNeighbors(mover.c, mover.r)) {
     const t = unitAt(hb, c, r);
     if (t && t.hidden && t.side !== mover.side) {
       t.hidden = false;
@@ -188,7 +205,7 @@ function revealAround(state, hb, mover) {
 }
 
 // ---- Council (軍議): pre-battle deployment + policy ----
-export const COUNCIL_ZONES = { att: { c0: 0, c1: 2 }, def: { c0: HEX_COLS - 3, c1: HEX_COLS - 1 } };
+export const COUNCIL_ZONES = { att: { c0: 0, c1: 2 }, def: { c0: GRID_COLS - 3, c1: GRID_COLS - 1 } };
 export const POLICIES = {
   assault: { name: "全軍突擊", desc: "己方攻擊+8%。" },
   hold: { name: "穩守陣腳", desc: "己方受擊-8%。" },
@@ -199,8 +216,8 @@ export function councilDeploy(state, hb, u, c, r) {
   if (hb.phase !== "council") return { ok: false, reason: "非軍議階段。" };
   if (u.side !== hb.playerSide) return { ok: false, reason: "只能部署己方部隊。" };
   const z = COUNCIL_ZONES[u.side];
-  if (c < z.c0 || c > z.c1 || r < 0 || r >= HEX_ROWS) return { ok: false, reason: "須在己方佈陣區內。" };
-  if (c === hb.fort.c && r === hb.fort.r) return { ok: false, reason: "城壘格不可佈陣。" };
+  if (c < z.c0 || c > z.c1 || r < 0 || r >= GRID_ROWS) return { ok: false, reason: "須在己方佈陣區內。" };
+  if (hb.fort && c === hb.fort.c && r === hb.fort.r) return { ok: false, reason: "城壘格不可佈陣。" };
   if (hb.units.some((x) => x !== u && x.troops > 0 && x.c === c && x.r === r)) return { ok: false, reason: "該格已有部隊。" };
   u.c = c; u.r = r;
   return { ok: true };
@@ -232,13 +249,13 @@ export function policyFactor(hb, side, kind) {
 export function hexReachable(state, hb, u) {
   if (u.moved || u.acted) return [];
   let mp = MP[u.type] ?? 3;
-  if (adjacentEnemy(hb, u)) mp = Math.min(mp, 1); // ZOC: pinned, only 1 hex
+  if (adjacentEnemy(hb, u)) mp = Math.min(mp, 1); // ZOC: pinned, only 1 tile
   const seen = new Map([[`${u.c},${u.r}`, 0]]);
   const queue = [[u.c, u.r, 0]];
   const out = [];
   while (queue.length) {
     const [c, r, cost] = queue.shift();
-    for (const [nc, nr] of hexNeighbors(c, r)) {
+    for (const [nc, nr] of gridNeighbors(c, r)) {
       const terrain = hb.grid[nr][nc];
       const step = MOVE_COST[terrain]?.[u.type] ?? 99;
       if (step >= 99) continue;
@@ -261,8 +278,8 @@ export function hexReachable(state, hb, u) {
 export function hexAttackTargets(state, hb, u) {
   if (u.acted) return [];
   const range = RANGE[u.type] ?? 1;
-  const targets = hb.units.filter((t) => t.side !== u.side && t.troops > 0 && !t.hidden && hexDist(u.c, u.r, t.c, t.r) <= range);
-  if (hb.fort && u.side === "att" && hexDist(u.c, u.r, hb.fort.c, hb.fort.r) <= range) targets.push({ fort: true, c: hb.fort.c, r: hb.fort.r });
+  const targets = hb.units.filter((t) => t.side !== u.side && t.troops > 0 && !t.hidden && gridDist(u.c, u.r, t.c, t.r) <= range);
+  if (hb.fort?.defense > 0 && u.side === "att" && gridDist(u.c, u.r, hb.fort.c, hb.fort.r) <= range) targets.push({ fort: true, c: hb.fort.c, r: hb.fort.r });
   return targets;
 }
 
@@ -310,6 +327,7 @@ export function hexTactic(state, hb, u) {
 }
 
 export function hexAttack(state, hb, u, target, tactic = "assault") {
+  if (target.fort && (!hb.fort || hb.fort.defense <= 0)) return hb;
   u.acted = true; u.moved = true;
   const city = hb.battle.cityId ? state.cities[hb.battle.cityId] : null;
   if (target.fort) {
@@ -332,7 +350,7 @@ export function hexAttack(state, hb, u, target, tactic = "assault") {
   if (u.hidden) { u.hidden = false; ambushMult = 1.3; hb.log.push(`${nameOf(state, u)}伏兵突襲！`); }
   const coop = coopBonus(hb, u, target);
   if (coop > 1) hb.log.push(`連攜攻擊×${coop.toFixed(2)}！`);
-  // tactic + weather (RTK8-style hex tactics)
+  // Tactic + weather modifiers apply on the square grid.
   const weather = hb.battle.weather ?? { fire: 1, charge: 1, stratagem: 1 };
   const terr = hb.grid[target.r][target.c];
   const aInt = aOff?.stats.int ?? 50, dInt = dOff?.stats.int ?? 50;
@@ -364,7 +382,7 @@ export function hexAttack(state, hb, u, target, tactic = "assault") {
   target.morale = clamp(target.morale - round(dmg / Math.max(1, target.troops + dmg) * 30) - 3 - extraMorale, 0, 100);
   hb.log.push(`${nameOf(state, u)}擊${nameOf(state, target)}，殺${dmg}。`);
   // counter-attack (melee, defender survives, not crossbow-vs-range)
-  if (target.troops > 0 && hexDist(u.c, u.r, target.c, target.r) <= (RANGE[target.type] ?? 1)) {
+  if (target.troops > 0 && gridDist(u.c, u.r, target.c, target.r) <= (RANGE[target.type] ?? 1)) {
     let cd = round(target.troops * 0.06 * dLead * dMor * dTr * dType.attack * terrD / (aType.defense * terrA) * jitter(state) * policyFactor(hb, target.side, "deal") * policyFactor(hb, u.side, "take") * counterMult);
     cd = Math.max(1, cd);
     u.troops = Math.max(0, u.troops - cd);
@@ -395,7 +413,7 @@ export function startDuel(state, hb, u, target) {
   const doff = target.officerId ? state.officers[target.officerId] : null;
   if (!ao || !doff) return { ok: false, reason: "須雙方主將在场。" };
   if (unitStats(state, u).war <= 70 || unitStats(state, target).war <= 70) return { ok: false, reason: "武力須>70方可單挑。" };
-  if (hexDist(u.c, u.r, target.c, target.r) > 1) return { ok: false, reason: "須相鄰部隊。" };
+  if (gridDist(u.c, u.r, target.c, target.r) > 1) return { ok: false, reason: "須相鄰部隊。" };
   hb.duel = { aId: u.id, dId: target.id, aName: ao.name, dName: doff.name, aSide: u.side, dSide: target.side, round: 1, aHP: 100, dHP: 100, log: [], done: false, winner: null, ko: false };
   hb.log.push(`單挑！${ao.name}對${doff.name}，三回合決勝。`);
   return { ok: true };
@@ -470,7 +488,7 @@ export function hexAiPhase(state, hb, side) {
     if (hb.concluded) break;
     // AI may challenge an adjacent player commander to a duel
     if (!hb.duel && u.officerId && chance(state, 0.1)) {
-      const foe = hb.units.find((x) => x.side !== side && x.troops > 0 && x.officerId && hexDist(u.c, u.r, x.c, x.r) <= 1);
+      const foe = hb.units.find((x) => x.side !== side && x.troops > 0 && x.officerId && gridDist(u.c, u.r, x.c, x.r) <= 1);
       if (foe && unitStats(state, u).war > 80 && unitStats(state, foe).war > 80 && startDuel(state, hb, u, foe).ok) return hb;
     }
     const targets = hexAttackTargets(state, hb, u);
@@ -489,7 +507,7 @@ export function hexAiPhase(state, hb, side) {
     if (reach.length) {
       const enemies = hb.units.filter((x) => x.side !== side && x.troops > 0 && !x.hidden);
       const goal = side === "def" ? hb.fort : (enemies[0] ?? hb.fort);
-      const bestHex = reach.sort((a, b) => hexDist(a[0], a[1], goal.c, goal.r) - hexDist(b[0], b[1], goal.c, goal.r))[0];
+      const bestHex = reach.sort((a, b) => gridDist(a[0], a[1], goal.c, goal.r) - gridDist(b[0], b[1], goal.c, goal.r))[0];
       hexMove(state, hb, u, bestHex[0], bestHex[1]);
     }
     u.acted = true; u.moved = true;

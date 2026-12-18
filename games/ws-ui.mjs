@@ -13,7 +13,7 @@ import {
 import { DIPLOMACY_ACTIONS, DEBATE_CARDS, debateRound } from "./ws-diplomacy.mjs";
 import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS, careerProspect } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
-import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, hexPixel, HEX_COLS, HEX_ROWS, HEX_SIZE, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS, hexTacticOptions } from "./ws-hexbattle.mjs";
+import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, gridPixel, GRID_COLS, GRID_ROWS, GRID_CELL_SIZE, GRID_MARGIN, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS, hexTacticOptions } from "./ws-hexbattle.mjs";
 import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder, taskDesc, taskProgress, canDeclineTask, declineTask, DECLINE_COST, MERIT_GRADES } from "./ws-court.mjs";
 import { checkBattleEvents } from "./ws-events.mjs";
 import { SaveManager, localStorageAdapter } from "./ws-save.mjs";
@@ -1394,8 +1394,8 @@ function openHelp() {
       <b style="color:var(--bronze2)">回合</b>：每回合＝一月。你行動後按「結束回合」，AI 諸侯行動、事件觸發、收支結算，然後行軍抵達／戰鬥。<br>
       <b style="color:var(--bronze2)">內政</b>：每將每回合行動一次。開墾／商業／城防／治安／訓練／徵兵／賑濟，真正影響 Game State。<b>徵兵上限＝人口×20%</b>（只限新增徵兵；駐兵可高於此，如歷史常備軍、增援、俘虜併入）。<br>
       <b style="color:var(--bronze2)">兵種</b>：步兵／騎兵／弩兵／車兵／水軍／銳士，各有攻擊力、防備力、成本與地形加成。徵兵時選兵種；戰鬥傷害按全軍兵種組成加權計算（騎兵平原強、弩兵守關強、車兵春秋平原強、水軍水鄉強）。<b>特殊兵種（只限該國徵募）</b>：周「近」評9（近衛）、秦「胡」評6（胡騎）／「射」評7（射士）、趙「胡」評6、韓魏齊「戈」評5（戈戟）、楚「卒」評6（楚卒）。<br>
-      <b style="color:var(--bronze2)">野戰</b>：敵對兩軍同一路徑反向行軍（X→Y 對 Y→X，戰爭或好感≤30）於途中遭遇野戰：無城壘hex戰棋（玩家參戰）或公式自動結算（AI對AI）；勝方續行軍、敗方潰散被俘。<br>
-      <b style="color:var(--bronze2)">軍事／戰鬥</b>：出陣攻相鄰敵城，行軍一回合抵達後進入<b>hex 戰棋戰場</b>（三國志式戰棋、原创 UI）：部隊按兵種分成棋子，點己子→點綠格移動／點紅圈攻擊；弩兵射程2；ZOC 貼敵只能移1格；地形格（平原／山地／關隘／水／林）影響移動與攻防；城壘（城防）破後攻軍入城即克城。士氣、補給、單挑、天氣入計算——計算結果＋可控隨機，非純隨機。亦可「快速結算」自動打完。AI 對 AI 自動結算。<br>
+      <b style="color:var(--bronze2)">野戰</b>：敵對兩軍同一路徑反向行軍（X→Y 對 Y→X，戰爭或好感≤30）於途中遭遇野戰：無城壘方格戰棋（玩家參戰）或公式自動結算（AI對AI）；勝方續行軍、敗方潰散被俘。<br>
+      <b style="color:var(--bronze2)">軍事／戰鬥</b>：出陣攻相鄰敵城，行軍一回合抵達後進入<b>方格戰棋戰場</b>（三國志式戰棋、原創介面）：兵種各有立體風格棋子，點己子→點綠格移動／點紅框攻擊；弩兵射程2；ZOC 貼敵只能移1格；地形格（平原／山地／關隘／水／林）影響移動與攻防；城防歸零後，攻軍移入城門格即可佔城。士氣、補給、單挑、天氣入計算——計算結果＋可控隨機，非純隨機。亦可「快速結算」自動打完。AI 對 AI 自動結算。<br>
       <b style="color:var(--bronze2)">外交</b>：贈禮／同盟／互不侵犯／通商／威脅／說服／合縱／破盟／求援／勸降。受國力、軍力、好感、武將能力、性格影響。<br>
       <b style="color:var(--bronze2)">好感度</b>：0–100。同盟>80・普通>50・險惡>30・敵對>10・≤10開戰。締結同盟須好感>80。<br>
       <b style="color:var(--bronze2)">爵位</b>：周朝官爵 王+10／公+7／伯+5／侯+3，加成<b>只限君主</b>全能力。初始按史實（楚吳越自稱王、宋公、秦鄭伯、餘侯）。<br>
@@ -1425,13 +1425,40 @@ function openHelp() {
 const TYPE_GLYPH = { infantry: "步", cavalry: "騎", crossbow: "弩", chariot: "車", navy: "水", elite: "銳", guard: "近", hu: "胡", archer: "射", ge: "戈", chu: "卒" };
 const HEX_FILL = { plain: "#1c2620", mountain: "#2a2a22", pass: "#33291d", river: "#173039", forest: "#1b2a1b" };
 
-function hexPoints(cx, cy, s) {
-  const pts = [];
-  for (let i = 0; i < 6; i++) {
-    const a = Math.PI / 180 * (60 * i + 30);
-    pts.push(`${(cx + s * Math.cos(a)).toFixed(1)},${(cy + s * Math.sin(a)).toFixed(1)}`);
-  }
-  return pts.join(" ");
+function troopFigure(type, color) {
+  const soldier = `<path d="M-4 -2v-4l4-3 4 3v4l-2 2v6h-4v-6z" fill="#d7c69d" stroke="#342719" stroke-width="1.3" stroke-linejoin="round"/><path d="M-5 -5 0 -10 5 -5z" fill="#80603b" stroke="#342719" stroke-width="1.2"/><path d="M-4 2h8M-2 6v4m4-4v4" stroke="#342719" stroke-width="1.5" stroke-linecap="round"/>`;
+  if (type === "navy") return `<path d="M-12 5h24l-4 5H-8z" fill="#6b4931" stroke="#211910" stroke-width="1.4"/><path d="M0 -12v16M-1 -10l-8 8h8z" fill="#d8d0b8" stroke="#54462f" stroke-width="1.2"/><path d="M1 -8 9 0H1z" fill="${color}" stroke="#362817" stroke-width="1"/>`;
+  if (type === "chariot") return `<circle cx="-8" cy="3" r="4" fill="#6b4931" stroke="#211910" stroke-width="1.6"/><circle cx="8" cy="3" r="4" fill="#6b4931" stroke="#211910" stroke-width="1.6"/><path d="M-12 -3h24v5h-24zM-9 -5l4-3h8l5 3M-8 3v4m16-4v4" fill="#b88c4e" stroke="#382719" stroke-width="1.3" stroke-linejoin="round"/><path d="M0 -7v-7m0 0-3 4m3-4 3 4" stroke="#d8c08a" stroke-width="1.4" stroke-linecap="round"/>`;
+  if (type === "cavalry") return `<path d="M-12 2l4-5h8l4-4 5 2 4 5-3 2-2-3-4 1-2 5h-9l-2 4h-2l1-5-4 2z" fill="#9a7650" stroke="#342719" stroke-width="1.4" stroke-linejoin="round"/><path d="M-2 -6l1-5 4-2 4 2-1 4-4 2M0 -8l-3-3M-7 4l-2 5m10-5 2 5" fill="none" stroke="#342719" stroke-width="1.4" stroke-linecap="round"/><circle cx="4" cy="-11" r="1" fill="#201810"/><path d="M-1 -11v-5m0 0 5 2h-5" stroke="${color}" stroke-width="1.5"/>`;
+  if (type === "crossbow") return `${soldier}<path d="M-12 -5h24M-9 -9l18 8M0 -13v16" fill="none" stroke="#d3bd86" stroke-width="1.6" stroke-linecap="round"/><path d="M8 -7l4 2-4 2" fill="none" stroke="#342719" stroke-width="1.4"/>`;
+  if (type === "archer") return `${soldier}<path d="M8 -11q10 8 0 17M8 -11v17m0-9h7m-2-2 2 2-2 2" fill="none" stroke="#d3bd86" stroke-width="1.7" stroke-linecap="round"/>`;
+  if (type === "ge") return `${soldier}<path d="M-10 -15v23m-4-18h8l-2 4h-6" fill="none" stroke="#d8c08a" stroke-width="1.8" stroke-linejoin="round"/>`;
+  if (type === "hu") return `<path d="M-12 2l4-5h8l4-4 5 2 4 5-3 2-2-3-4 1-2 5h-9l-2 4h-2l1-5-4 2z" fill="#8d6746" stroke="#342719" stroke-width="1.4" stroke-linejoin="round"/><path d="M-2 -6l1-5 4-2 4 2-1 4-4 2M-7 4l-2 5m10-5 2 5M-1 -11v-7l7 2-7 2" fill="none" stroke="#342719" stroke-width="1.4" stroke-linecap="round"/><path d="M-1 -17l7 2-7 2" fill="${color}" stroke="#342719" stroke-width="1"/>`;
+  if (type === "guard") return `${soldier}<path d="M-12 -3q-6 8 0 14 6-6 0-14z" fill="${color}" stroke="#f0d995" stroke-width="1.5"/><path d="M-12 -1v9m-3-4h6" stroke="#f0d995" stroke-width="1.1"/>`;
+  if (type === "elite") return `${soldier}<path d="M-7 -10l-3-5 6 2 4-5 4 5 6-2-3 5M-6 0h-4v5h5m11-5h4v5H5" fill="#c49b4d" stroke="#342719" stroke-width="1.3" stroke-linejoin="round"/>`;
+  if (type === "chu") return `${soldier}<path d="M-10 -15v22m0-22-4 5h8zM5 0q6 2 2 7l-4 2-3-3" fill="none" stroke="#d8c08a" stroke-width="1.8" stroke-linejoin="round"/>`;
+  return `<path d="M-11 -2h5l2-5 4-2 4 2 2 5h5v8h-22z" fill="#9a7650" stroke="#342719" stroke-width="1.4" stroke-linejoin="round"/><path d="M-5 -5v-6l5-3 5 3v6M-3 0h6v6h-6z" fill="#d7c69d" stroke="#342719" stroke-width="1.3"/><path d="M0 -14v-4m0 0 7 2-7 2" stroke="${color}" stroke-width="1.7" stroke-linejoin="round"/>`;
+}
+
+function renderTroopPiece(u, x, y, color, selected, target) {
+  const glyph = TYPE_GLYPH[u.type] ?? "兵";
+  const figure = troopFigure(u.type, color);
+  const opacity = u.acted ? 0.58 : 1;
+  return `<g class="hex-unit ${selected ? "selected" : ""}" data-unit="${u.id}" role="button" tabindex="0" aria-label="${esc(u.officerId ? ui.state.officers[u.officerId]?.name : "部隊")} ${esc(TROOP_TYPES[u.type]?.name ?? u.type)} ${fmt(u.troops)}" style="cursor:pointer;opacity:${opacity}">
+    <title>${esc(u.officerId ? ui.state.officers[u.officerId]?.name ?? "" : "部隊")} · ${esc(TROOP_TYPES[u.type]?.name ?? u.type)} · ${fmt(u.troops)}</title>
+    ${selected ? `<ellipse cx="${x}" cy="${y + 8}" rx="21" ry="18" fill="none" stroke="#f5d76e" stroke-width="2.5"/>` : ""}
+    ${target ? `<ellipse cx="${x}" cy="${y + 8}" rx="21" ry="18" fill="none" stroke="#f07867" stroke-width="2.5" stroke-dasharray="4,3"/>` : ""}
+    <ellipse cx="${x}" cy="${y + 17}" rx="15" ry="4" fill="#050806" opacity=".75"/>
+    <path d="M${x - 15} ${y + 5}l15-7 15 7v7l-15 7-15-7z" fill="#30291e" stroke="#d6bd7c" stroke-width="1"/>
+    <path d="M${x - 15} ${y + 5}l15 7v7l-15-7z" fill="#5a412a" stroke="#2a2116" stroke-width=".8"/>
+    <path d="M${x + 15} ${y + 5}l-15 7v7l15-7z" fill="#211b15" stroke="#2a2116" stroke-width=".8"/>
+    <path d="M${x - 15} ${y + 5}l15-7 15 7-15 7z" fill="${color}" stroke="#f0d995" stroke-width="1.2"/>
+    <path d="M${x - 10} ${y + 4}l10-4 10 4-10 5z" fill="#fff0bd" opacity=".22"/>
+    <g transform="translate(${x} ${y - 2})">${figure}</g>
+    <text x="${x}" y="${y + 14}" text-anchor="middle" font-size="8" font-weight="800" fill="#fff1c5" stroke="#352719" stroke-width="1.8" paint-order="stroke">${glyph}</text>
+    <text x="${x}" y="${y - 17}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#f6f0dc" stroke="#0c1210" stroke-width="2.2" paint-order="stroke">${u.isCmd ? "★" : ""}${Math.round(u.troops / 1000)}k</text>
+    <rect x="${x - 9}" y="${y + 21}" width="18" height="2.5" rx="1" fill="#101612"/><rect x="${x - 9}" y="${y + 21}" width="${18 * clamp(u.morale, 0, 100) / 100}" height="2.5" rx="1" fill="${u.morale > 60 ? "#68d391" : u.morale > 30 ? "#e5be5b" : "#e36a61"}"/>
+  </g>`;
 }
 
 function renderHexModal() {
@@ -1465,40 +1492,34 @@ function renderHexModal() {
     el.querySelector("#duel-done")?.addEventListener("click", () => { finishDuel(s, hb); renderHexModal(); });
     return;
   }
-  const W = HEX_SIZE * Math.sqrt(3) * (HEX_COLS + 1) + 20, H = HEX_SIZE * 1.5 * (HEX_ROWS - 1) + HEX_SIZE * 2 + 20;
+  const W = GRID_MARGIN * 2 + GRID_CELL_SIZE * GRID_COLS, H = GRID_MARGIN * 2 + GRID_CELL_SIZE * GRID_ROWS;
   const zone = COUNCIL_ZONES[playerSide];
+  const fortTarget = hb.targets.some((t) => t.fort);
   let hexes = "";
-  for (let r = 0; r < HEX_ROWS; r++) for (let c = 0; c < HEX_COLS; c++) {
-    const { x, y } = hexPixel(c, r);
+  for (let r = 0; r < GRID_ROWS; r++) for (let c = 0; c < GRID_COLS; c++) {
+    const { x, y } = gridPixel(c, r);
     const t = hb.grid[r][c];
     const reach = hb.reachable.some(([rc, rr]) => rc === c && rr === r);
     const inZone = hb.phase === "council" && c >= zone.c0 && c <= zone.c1;
     const isFort = hb.fort && c === hb.fort.c && r === hb.fort.r;
-    hexes += `<polygon points="${hexPoints(x, y, HEX_SIZE * 0.96)}" fill="${HEX_FILL[t]}" stroke="${reach || inZone ? "#2dd4bf" : "#2c3a33"}" stroke-width="${reach || inZone ? 2 : 1}" ${reach || inZone ? 'stroke-dasharray="4,3"' : ""} data-hex="${c},${r}" class="hex-cell"/>`;
-    if (isFort) hexes += `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="15" fill="#e6c65a" pointer-events="none">⛫</text><text x="${x}" y="${y + 16}" text-anchor="middle" font-size="8" fill="#e6c65a" pointer-events="none">防${hb.fort.defense}</text>`;
+    const terrainArt = t === "mountain" ? `<path d="M${x - 15} ${y + 13}l9-17 9 17zM${x + 1} ${y + 13}l7-12 8 12z" fill="#bac0a1" opacity=".26"/>`
+      : t === "forest" ? `<path d="M${x - 13} ${y + 12}l7-15 7 15zM${x + 1} ${y + 12}l7-15 7 15z" fill="#9bbb76" opacity=".3"/>`
+      : t === "river" ? `<path d="M${x - 17} ${y - 8}q8-5 16 0t16 0M${x - 17} ${y}q8-5 16 0t16 0M${x - 17} ${y + 8}q8-5 16 0t16 0" fill="none" stroke="#80c3d4" stroke-width="1.5" opacity=".32"/>`
+      : t === "pass" ? `<path d="M${x - 16} ${y + 13}V${y - 3}h8v6h6v-10h12v10h6v-6h4v16z" fill="#d0a86c" opacity=".24"/>` : "";
+    hexes += `<rect x="${GRID_MARGIN + c * GRID_CELL_SIZE + 1}" y="${GRID_MARGIN + r * GRID_CELL_SIZE + 1}" width="${GRID_CELL_SIZE - 2}" height="${GRID_CELL_SIZE - 2}" rx="4" fill="${HEX_FILL[t]}" stroke="${reach ? "#2dd4bf" : isFort && fortTarget ? "#e05252" : inZone ? "#c9a227" : "#2c3a33"}" stroke-width="${reach || inZone || isFort && fortTarget ? 2 : 1}" ${reach || inZone ? 'stroke-dasharray="4,3"' : ""} data-hex="${c},${r}" class="hex-cell"/>`;
+    hexes += `<g pointer-events="none">${terrainArt}</g>`;
+    if (isFort) hexes += `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="15" fill="#e6c65a" pointer-events="none">⛫</text><text x="${x}" y="${y + 16}" text-anchor="middle" font-size="8" fill="#e6c65a" pointer-events="none">${hb.fort.defense <= 0 ? "已破" : `防${hb.fort.defense}`}</text>`;
   }
   let tokens = "";
   for (const u of hb.units) {
     if (u.troops <= 0) continue;
     if (u.hidden && u.side !== playerSide) continue; // enemy ambush invisible
-    const { x, y } = hexPixel(u.c, u.r);
+    const { x, y } = gridPixel(u.c, u.r);
     const color = u.side === "att" ? stateColor(b.attackerState) : stateColor(b.defenderState);
     const sel = hb.selected === u;
     const isTarget = hb.targets.some((t) => !t.fort && t.id === u.id);
-    const mine = u.side === playerSide && !u.acted && !hb.concluded && hb.phase === "player";
-    const vn = (u.vices ?? []).length;
-    tokens += `<g class="hex-unit" data-unit="${u.id}" style="cursor:${mine || hb.phase === "council" && u.side === playerSide ? "pointer" : "default"}">
-      ${sel ? `<circle cx="${x}" cy="${y}" r="16" fill="none" stroke="#e6c65a" stroke-width="2.5"/>` : ""}
-      ${isTarget ? `<circle cx="${x}" cy="${y}" r="16" fill="none" stroke="#e05252" stroke-width="2.5" stroke-dasharray="3,2"/>` : ""}
-      ${u.hidden ? `<circle cx="${x}" cy="${y}" r="14" fill="none" stroke="#9aa79c" stroke-width="1.5" stroke-dasharray="2,2"/>` : ""}
-      <circle cx="${x}" cy="${y}" r="12" fill="${color}" stroke="#0c1210" stroke-width="2" opacity="${u.acted ? 0.55 : 1}"/>
-      <text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" fill="#0c1210" font-weight="700" pointer-events="none">${u.hidden ? "伏" : TYPE_GLYPH[u.type] ?? "兵"}</text>
-      <text x="${x}" y="${y - 15}" text-anchor="middle" font-size="8.5" fill="${color}" pointer-events="none">${u.isCmd ? "★" : ""}${Math.round(u.troops / 1000)}k${vn ? `・副${vn}` : ""}</text>
-      <text x="${x}" y="${y + 22}" text-anchor="middle" font-size="7.5" fill="#9aa79c" pointer-events="none">士${u.morale}</text>
-      <title>${esc(u.officerId ? s.officers[u.officerId]?.name ?? "" : "無名")}${vn ? "・副將:" + u.vices.map((id) => s.officers[id]?.name).join(",") : ""}・領兵上限${fmt(commandCap(s, u.officerId))}</title>
-    </g>`;
+    tokens += renderTroopPiece(u, x, y, color, sel, isTarget);
   }
-  const fortTarget = hb.targets.some((t) => t.fort);
   const att = hb.units.filter((u) => u.side === "att").reduce((a, u) => a + u.troops, 0);
   const def = hb.units.filter((u) => u.side === "def").reduce((a, u) => a + u.troops, 0);
   el.innerHTML = `<div class="modal wide">
@@ -1507,11 +1528,11 @@ function renderHexModal() {
       <div class="cmd-row" style="margin:0 0 8px">
         <span class="pill" style="color:${stateColor(b.attackerState)}">攻 ${fmt(att)}</span>
         <span class="pill" style="color:${stateColor(b.defenderState)}">守 ${fmt(def)}</span>
-        ${hb.fort ? `<span class="pill" style="color:#e6c65a">城防 ${hb.fort.defense}</span>` : `<span class="pill" style="color:#e05252">野戰・無城壘</span>`}
+        ${hb.fort ? `<span class="pill" style="color:#e6c65a">城防 ${hb.fort.defense}${hb.fort.defense <= 0 ? "・城門已破，可移入佔城" : ""}</span>` : `<span class="pill" style="color:#e05252">野戰・無城壘</span>`}
         <span class="pill">糧 ${fmt(b.army.food)}</span>
         <span class="hint">點己方棋子→點綠格移動／點紅圈攻擊。弩兵射程2。ZOC：貼敵只能移1格。破城防後攻軍可入城壘。</span>
       </div>
-      <svg viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" style="width:100%;background:#0c1210;border:1px solid var(--line);border-radius:10px">${hexes}${tokens}${fortTarget ? `<circle cx="${hexPixel(hb.fort.c, hb.fort.r).x}" cy="${hexPixel(hb.fort.c, hb.fort.r).y}" r="17" fill="none" stroke="#e05252" stroke-width="2.5" stroke-dasharray="3,2" data-hex="${hb.fort.c},${hb.fort.r}" class="hex-cell"/>` : ""}</svg>
+      <svg class="war-grid" viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" style="width:100%;background:#0c1210;border:1px solid var(--line);border-radius:10px">${hexes}${tokens}</svg>
       <div class="tactic-row">
         ${hb.concluded ? `<button class="btn btn-primary" id="hex-done">繼續 ▶</button>`
         : hb.phase === "council" ? `${Object.entries(POLICIES).map(([k, v]) => `<button class="btn btn-sm ${hb.policy === k ? "sel" : ""}" data-policy="${k}" title="${v.desc}">${v.name}</button>`).join("")}<button class="btn btn-primary" id="hex-start">開戰 ▶</button><span class="hint">軍議：點己方棋子→點綠區格佈陣；選方針後開戰。</span>`
@@ -1541,6 +1562,9 @@ function renderHexModal() {
       renderHexModal(); return;
     }
     if (hb.selected && hb.targets.some((t) => !t.fort && t.id === u.id)) { hexAttack(s, hb, hb.selected, u, hb.tactic ?? "assault"); beep(200, 0.1, "sawtooth"); hb.selected = null; hb.reachable = []; hb.targets = []; hb.tactic = null; after(); }
+  }));
+  el.querySelectorAll(".hex-unit[tabindex]").forEach((g) => g.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); g.click(); }
   }));
   el.querySelectorAll(".hex-cell").forEach((p) => p.addEventListener("click", () => {
     if (hb.concluded || !hb.selected) return;
