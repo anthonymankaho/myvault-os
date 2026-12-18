@@ -5,6 +5,14 @@ import { handleOAuth } from "./oauth.js";
 import { handleAiGroup } from "./ai-group.js";
 import { handleTeamPasswordRecovery, handleSetPersonalPassword, handleTeamRoster } from "./team-recovery.js";
 import { handleSendTeamCredentials } from "./team-credentials.js";
+import {
+  WORKLOG_SYSTEMS,
+  signLogToken,
+  buildWorklogBootstrap,
+  handleWorklogEvent,
+  handleWorklogList,
+  handleWorklogNote
+} from "./worklog.js";
 
 const GITHUB_CONTENTS_URL =
   "https://api.github.com/repos/anthonymankaho/myvault-data/contents/vault.json";
@@ -91,7 +99,9 @@ async function verifyOwner(authorization, env) {
   if (login.toLowerCase() !== allowed.toLowerCase()) {
     return { ok: false, status: 403, error: "Only the vault owner can manage auditor access codes." };
   }
-  return { ok: true };
+  // `login` lets owner-only actions (e.g. worklog-note) default the acting user
+  // to the verified GitHub identity.
+  return { ok: true, login };
 }
 
 async function handleSetStandaloneCode(payload, authorization, env, origin) {
@@ -456,18 +466,33 @@ async function handleAccountingSystem(authorization, env, origin, systemKey, pay
       return errorResponse(`The private ${system.label} system could not be loaded.`, 502, origin);
     }
 
-    return new Response(response.body, {
-      status: 200,
-      headers: {
-        ...corsHeaders(origin),
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "private, no-store, max-age=0",
-        Pragma: "no-cache",
-        Vary: "Origin",
-        "X-Content-Type-Options": "nosniff",
-        "Referrer-Policy": "no-referrer"
-      }
-    });
+    const headers = {
+      ...corsHeaders(origin),
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "private, no-store, max-age=0",
+      Pragma: "no-cache",
+      Vary: "Origin",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer"
+    };
+
+    // Work Log 工作日誌: the five MEYER systems get the capture bootstrap
+    // injected right after the opening <head> tag (same technique as the
+    // auditor portal's injectPortalBootstrap). SAL/MINGS stay on the untouched
+    // streaming path, and before WORKLOG_SECRET is configured nothing is
+    // injected either, so serving never depends on the log being live.
+    if (WORKLOG_SYSTEMS.includes(systemKey) && env.WORKLOG_SECRET) {
+      const token = await signLogToken(env, systemKey);
+      const html = await response.text();
+      const bootstrap = buildWorklogBootstrap(systemKey, token);
+      const head = /<head[^>]*>/i.exec(html);
+      const injected = head
+        ? html.slice(0, head.index + head[0].length) + bootstrap + html.slice(head.index + head[0].length)
+        : bootstrap + html;
+      return new Response(injected, { status: 200, headers });
+    }
+
+    return new Response(response.body, { status: 200, headers });
   } catch {
     return errorResponse(`The private ${system.label} system could not be loaded.`, 502, origin);
   }
@@ -562,6 +587,27 @@ export default {
           typeof payload.system === "string" ? payload.system.toLowerCase() : "",
           payload
         );
+      case "worklog-event": {
+        // Authenticated by the per-session HMAC token only — the capture
+        // bootstrap has no GitHub session. Origin allowlist still applies.
+        if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
+        const result = await handleWorklogEvent(payload, env);
+        return jsonResponse(result.body, result.status, origin);
+      }
+      case "worklog-list": {
+        if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
+        const owner = await verifyOwner(request.headers.get("Authorization"), env);
+        if (!owner.ok) return errorResponse(owner.error, owner.status, origin);
+        const result = await handleWorklogList(payload, env);
+        return jsonResponse(result.body, result.status, origin);
+      }
+      case "worklog-note": {
+        if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
+        const owner = await verifyOwner(request.headers.get("Authorization"), env);
+        if (!owner.ok) return errorResponse(owner.error, owner.status, origin);
+        const result = await handleWorklogNote(payload, env, owner.login);
+        return jsonResponse(result.body, result.status, origin);
+      }
       case "team-password-recovery": {
         if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
         const result = await handleTeamPasswordRecovery(payload, env);

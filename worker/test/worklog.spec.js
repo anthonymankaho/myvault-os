@@ -1,7 +1,10 @@
 // Work Log 工作日誌 — Task 1: token sign/verify + event action.
 // Task 2: owner list (day-range merge/filter/cap) + note action.
+// Task 3: capture bootstrap (VM with mocked realms) + serve-time injection + router.
 // Unit-level tests with a mocked WORKLOG KV binding (production binding arrives in Task 4).
-import { describe, expect, it, vi } from "vitest";
+import { runInThisContext } from "node:vm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index.js";
 import {
   WORKLOG_SYSTEMS,
   LOG_KINDS,
@@ -10,7 +13,8 @@ import {
   verifyLogToken,
   handleWorklogEvent,
   handleWorklogList,
-  handleWorklogNote
+  handleWorklogNote,
+  buildWorklogBootstrap
 } from "../src/worklog.js";
 
 const SECRET = "test-worklog-secret";
@@ -530,5 +534,444 @@ describe("handleWorklogNote", () => {
     expect(result.body.rows).toHaveLength(1);
     expect(result.body.rows[0].detail).toBe("owner note 備註");
     expect(result.body.rows[0].user).toBe("anthony");
+  });
+});
+
+// --- Task 3: capture bootstrap (VM) + serve-time injection + router -----------
+
+const API_URL = "https://myvault-api.anthonym-354.workers.dev";
+const PAGES_ORIGIN = "https://anthonymankaho.github.io";
+const SCRIPT_OPEN = '<script id="worklog-capture">';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+// A faithful per-realm Storage mock: localStorage inherits setItem/removeItem
+// from its realm's own Storage.prototype (as in browsers, where same-origin
+// srcdoc realms each have a distinct prototype), so patching the prototype
+// intercepts every write made through that realm's localStorage.
+function makeStorage({ throwOnSet = false } = {}) {
+  const data = new Map();
+  function Storage() {}
+  Storage.prototype.setItem = function (key, value) {
+    if (throwOnSet) throw new Error("QuotaExceededError");
+    data.set(String(key), String(value));
+  };
+  Storage.prototype.getItem = function (key) {
+    const k = String(key);
+    return data.has(k) ? data.get(k) : null;
+  };
+  Storage.prototype.removeItem = function (key) { data.delete(String(key)); };
+  return { Storage, localStorage: Object.create(Storage.prototype), data };
+}
+
+function makeFrame(contentWindow) {
+  const handlers = {};
+  return {
+    tagName: "IFRAME",
+    nodeType: 1,
+    contentWindow,
+    addEventListener: (ev, fn) => { (handlers[ev] = handlers[ev] || []).push(fn); },
+    fire: (ev) => (handlers[ev] || []).forEach((fn) => fn()),
+    querySelectorAll: () => []
+  };
+}
+
+function makeChildRealm({ frames = [], origin = PAGES_ORIGIN } = {}) {
+  const storage = makeStorage();
+  return {
+    storage,
+    win: {
+      Storage: storage.Storage,
+      localStorage: storage.localStorage,
+      location: { origin },
+      document: { documentElement: {}, querySelectorAll: (sel) => (sel === "iframe" ? frames : []) }
+    }
+  };
+}
+
+// Runs the bootstrap in an isolated VM evaluation with mocked browser globals.
+// The Workers test runtime's node:vm exposes runInThisContext but not
+// createContext, so isolation comes from compiling a wrapper whose parameters
+// shadow every browser global the bootstrap touches (window, localStorage,
+// Storage, document, fetch, timers, MutationObserver, TextEncoder, location).
+// Timers are manual (flushTimers fires every uncancelled pending timer once),
+// so the 2 s coalescing window is tested without real waiting.
+function runBootstrap({ system = "gpl", token = "vm-test-token", session = null, throwOnSet = false, frames = [], fetchImpl } = {}) {
+  const top = makeStorage({ throwOnSet });
+  if (session !== null) top.data.set(`${system}_hub_current_session`, session);
+  const posts = [];
+  const defaultFetch = vi.fn((url, options) => {
+    posts.push({ url, body: JSON.parse(options.body) });
+    return Promise.resolve({ ok: true });
+  });
+  const timers = [];
+  let nextTimerId = 1;
+  const observers = [];
+  class MutationObserverMock {
+    constructor(cb) { this.cb = cb; observers.push(this); }
+    observe(target) { this.target = target; }
+    disconnect() {}
+  }
+  const sandbox = {
+    console,
+    TextEncoder,
+    location: { origin: PAGES_ORIGIN },
+    localStorage: top.localStorage,
+    Storage: top.Storage,
+    document: { documentElement: {}, querySelectorAll: (sel) => (sel === "iframe" ? frames : []) },
+    MutationObserver: MutationObserverMock,
+    setTimeout: (fn, delay) => { const id = nextTimerId++; timers.push({ id, fn, delay, cleared: false, fired: false }); return id; },
+    clearTimeout: (id) => { const t = timers.find((x) => x.id === id); if (t) t.cleared = true; },
+    fetch: fetchImpl || defaultFetch
+  };
+  sandbox.window = sandbox;
+  const script = buildWorklogBootstrap(system, token);
+  const js = script.slice(SCRIPT_OPEN.length, -"</script>".length);
+  const factory = runInThisContext(
+    `(function(window,localStorage,Storage,document,fetch,setTimeout,clearTimeout,MutationObserver,TextEncoder,location,console){${js}})`
+  );
+  factory(
+    sandbox, sandbox.localStorage, sandbox.Storage, sandbox.document, sandbox.fetch,
+    sandbox.setTimeout, sandbox.clearTimeout, sandbox.MutationObserver, TextEncoder,
+    sandbox.location, console
+  );
+  return {
+    sandbox, posts, timers, observers, top, fetchMock: defaultFetch,
+    flushTimers: () => { for (const t of timers) if (!t.cleared && !t.fired) { t.fired = true; t.fn(); } },
+    fireMutation: (records) => { for (const o of observers) o.cb(records); }
+  };
+}
+
+const payloadOf = (post) => post.body.payload;
+
+describe("buildWorklogBootstrap (VM capture)", () => {
+  it("returns a worklog-capture script and refuses non-allowlisted systems", () => {
+    const script = buildWorklogBootstrap("ideal", "tok");
+    expect(script.startsWith(SCRIPT_OPEN)).toBe(true);
+    expect(script.endsWith("</script>")).toBe(true);
+    expect(() => buildWorklogBootstrap("sal", "tok")).toThrow();
+    expect(() => buildWorklogBootstrap("mings", "tok")).toThrow();
+  });
+
+  it("sets window.__wl = {t: token, s: system}", () => {
+    const { sandbox } = runBootstrap({ system: "ideal", token: "tok-1" });
+    expect(sandbox.window.__wl).toEqual({ t: "tok-1", s: "ideal" });
+  });
+
+  it("posts a login event to worklog-event when the session key is set", () => {
+    const { sandbox, posts } = runBootstrap({ system: "gpl", token: "tok-2" });
+    sandbox.localStorage.setItem("gpl_hub_current_session", "Ada");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toBe(API_URL);
+    expect(posts[0].body.action).toBe("worklog-event");
+    expect(payloadOf(posts[0])).toEqual({ token: "tok-2", user: "Ada", kind: "login", detail: "" });
+  });
+
+  it("posts exactly one resume per page load when a session already exists at init", () => {
+    const { sandbox, posts } = runBootstrap({ session: "Steven" });
+    expect(posts).toHaveLength(1);
+    expect(payloadOf(posts[0])).toMatchObject({ user: "Steven", kind: "resume", detail: "" });
+    sandbox.localStorage.setItem("gpl_acc_journal", "[]");
+    expect(posts.filter((p) => payloadOf(p).kind === "resume")).toHaveLength(1);
+  });
+
+  it("suppresses logout before any login/resume (portal pre-login session clear)", () => {
+    const { sandbox, posts } = runBootstrap();
+    sandbox.localStorage.removeItem("gpl_hub_current_session");
+    expect(posts).toHaveLength(0);
+  });
+
+  it("posts logout after a login, and only once per sign-out", () => {
+    const { sandbox, posts } = runBootstrap();
+    sandbox.localStorage.setItem("gpl_hub_current_session", "Ada");
+    sandbox.localStorage.removeItem("gpl_hub_current_session");
+    sandbox.localStorage.removeItem("gpl_hub_current_session");
+    expect(posts.map((p) => payloadOf(p).kind)).toEqual(["login", "logout"]);
+    expect(payloadOf(posts[1]).user).toBe("Ada");
+  });
+
+  it("allows logout after a resume as well", () => {
+    const { sandbox, posts } = runBootstrap({ session: "Steven" });
+    sandbox.localStorage.removeItem("gpl_hub_current_session");
+    expect(posts.map((p) => payloadOf(p).kind)).toEqual(["resume", "logout"]);
+  });
+
+  it("coalesces two data-key writes within 2 s into ONE save with both labels and total bytes", () => {
+    const { sandbox, posts, timers, flushTimers } = runBootstrap({ session: "Ada" });
+    sandbox.localStorage.setItem("gpl_acc_journal", "a".repeat(10));
+    sandbox.localStorage.setItem("gpl_acc_coa", "b".repeat(20));
+    expect(posts).toHaveLength(1); // only the init resume so far
+    expect(timers).toHaveLength(2);
+    expect(timers[0].cleared).toBe(true); // trailing window resets on each write
+    expect(timers[1].delay).toBe(2000);
+    flushTimers();
+    expect(posts).toHaveLength(2);
+    const save = payloadOf(posts[1]);
+    expect(save.kind).toBe("save");
+    expect(save.user).toBe("Ada");
+    expect(save.detail).toContain("Journal 日記帳");
+    expect(save.detail).toContain("Chart of Accounts 科目表");
+    expect(save.bytes).toBe(30);
+  });
+
+  it("prefixes Snapshot restore/import at >= 8 stores in a window, not at 7", () => {
+    const keys = ["gpl_acc_journal", "gpl_acc_coa", "gpl_acc_tb", "gpl_acc_draft", "gpl_ivt_items", "gpl_dn_list", "gpl_cn_list", "gpl_rc_list"];
+    const eight = runBootstrap();
+    keys.forEach((k, i) => eight.sandbox.localStorage.setItem(k, "x".repeat(i + 1)));
+    eight.flushTimers();
+    expect(eight.posts).toHaveLength(1);
+    expect(payloadOf(eight.posts[0]).detail.startsWith("Snapshot restore/import 還原／匯入")).toBe(true);
+    const seven = runBootstrap();
+    keys.slice(0, 7).forEach((k) => seven.sandbox.localStorage.setItem(k, "x"));
+    seven.flushTimers();
+    expect(payloadOf(seven.posts[0]).detail.startsWith("Snapshot restore/import")).toBe(false);
+  });
+
+  it("ignores accounts/session/seed/embedded/AI-chat keys and foreign prefixes", () => {
+    const { sandbox, posts, flushTimers } = runBootstrap();
+    for (const k of [
+      "gpl_hub_accounts", "gpl_hub_accounts_seed_v1_done", "gpl_system_embedded_applied",
+      "gpl_ai_chat_v1", "gpl_chat_history", "gpl_ai_hist", "sal_acc_journal", "acc_journal"
+    ]) {
+      sandbox.localStorage.setItem(k, "v");
+    }
+    flushTimers();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("resolves labels exact-first, then prefix entries, then the raw key", () => {
+    const { sandbox, posts, flushTimers } = runBootstrap();
+    sandbox.localStorage.setItem("gpl_ivt_items", "[]");
+    sandbox.localStorage.setItem("gpl_mystery_store", "{}");
+    flushTimers();
+    const detail = payloadOf(posts[0]).detail;
+    expect(detail).toContain("Investments 投資");
+    expect(detail).toContain("gpl_mystery_store");
+    expect(detail).not.toContain("gpl_ivt_items");
+  });
+
+  it("lets a throwing original setItem propagate to the host and posts nothing", () => {
+    const { sandbox, posts, flushTimers } = runBootstrap({ throwOnSet: true });
+    expect(() => sandbox.localStorage.setItem("gpl_acc_journal", "x")).toThrow("QuotaExceededError");
+    expect(() => sandbox.localStorage.setItem("gpl_hub_current_session", "Ada")).toThrow("QuotaExceededError");
+    flushTimers();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("stays silent when fetch rejects or throws synchronously", async () => {
+    const rejecting = runBootstrap({ fetchImpl: () => Promise.reject(new Error("offline")) });
+    rejecting.sandbox.localStorage.setItem("gpl_hub_current_session", "Ada");
+    rejecting.sandbox.localStorage.setItem("gpl_acc_journal", "[]");
+    rejecting.flushTimers();
+    await new Promise((resolve) => setTimeout(resolve, 0)); // let .catch handlers run
+    const throwing = runBootstrap({ fetchImpl: () => { throw new Error("network down"); } });
+    expect(() => throwing.sandbox.localStorage.setItem("gpl_hub_current_session", "Ada")).not.toThrow();
+  });
+
+  it("captures writes in a same-origin child realm with its own Storage.prototype", () => {
+    const child = makeChildRealm();
+    const { posts, flushTimers } = runBootstrap({ frames: [makeFrame(child.win)] });
+    child.storage.localStorage.setItem("gpl_acc_journal", "abc");
+    flushTimers();
+    expect(posts).toHaveLength(1);
+    expect(payloadOf(posts[0]).kind).toBe("save");
+    expect(payloadOf(posts[0]).detail).toContain("Journal 日記帳");
+    expect(payloadOf(posts[0]).bytes).toBe(3);
+  });
+
+  it("recurses into nested grandchild realms", () => {
+    const grand = makeChildRealm();
+    const child = makeChildRealm({ frames: [makeFrame(grand.win)] });
+    const { posts, flushTimers } = runBootstrap({ frames: [makeFrame(child.win)] });
+    grand.storage.localStorage.setItem("gpl_acc_coa", "abcd");
+    flushTimers();
+    expect(posts).toHaveLength(1);
+    expect(payloadOf(posts[0]).bytes).toBe(4);
+  });
+
+  it("patches a frame that loads later via its load event", () => {
+    const frame = makeFrame(null);
+    const { posts, flushTimers } = runBootstrap({ frames: [frame] });
+    const child = makeChildRealm();
+    frame.contentWindow = child.win;
+    frame.fire("load");
+    child.storage.localStorage.setItem("gpl_acc_tb", "xy");
+    flushTimers();
+    expect(posts).toHaveLength(1);
+    expect(payloadOf(posts[0]).detail).toContain("Trial Balance 試算表");
+  });
+
+  it("patches dynamically added iframes via MutationObserver", () => {
+    const { posts, flushTimers, fireMutation } = runBootstrap();
+    const child = makeChildRealm();
+    fireMutation([{ addedNodes: [makeFrame(child.win)] }]);
+    child.storage.localStorage.setItem("gpl_acc_journal", "z");
+    flushTimers();
+    expect(posts).toHaveLength(1);
+  });
+
+  it("skips cross-origin child realms without breaking the host", () => {
+    const foreign = makeChildRealm({ origin: "https://evil.example" });
+    const blocked = {
+      location: { origin: PAGES_ORIGIN },
+      get Storage() { throw new Error("SecurityError"); },
+      document: { documentElement: {}, querySelectorAll: () => [] }
+    };
+    const { posts, flushTimers } = runBootstrap({ frames: [makeFrame(foreign.win), makeFrame(blocked)] });
+    flushTimers();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("buffers a data-key removeItem as a zero-byte change", () => {
+    const { sandbox, posts, flushTimers } = runBootstrap();
+    sandbox.localStorage.removeItem("gpl_new_fy_pending");
+    flushTimers();
+    expect(posts).toHaveLength(1);
+    expect(payloadOf(posts[0]).kind).toBe("save");
+    expect(payloadOf(posts[0]).bytes).toBe(0);
+  });
+
+  it("caps save detail at 300 characters even for huge restore windows", () => {
+    const { sandbox, posts, flushTimers } = runBootstrap();
+    for (let i = 0; i < 30; i++) sandbox.localStorage.setItem(`gpl_${"longstorename".repeat(3)}_${i}`, "v");
+    flushTimers();
+    const detail = payloadOf(posts[0]).detail;
+    expect(detail.length).toBeLessThanOrEqual(300);
+    expect(detail.startsWith("Snapshot restore/import 還原／匯入")).toBe(true);
+  });
+});
+
+describe("worklog router + serve-time injection", () => {
+  const SYSTEM_HTML = '<!doctype html><html><head><title>System</title></head><body>app</body></html>';
+
+  function pagesRequest(action, payload = {}, authorization) {
+    const headers = { "Content-Type": "application/json", Origin: PAGES_ORIGIN };
+    if (authorization) headers.Authorization = authorization;
+    return new Request("https://myvault-api.example/", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action, payload })
+    });
+  }
+
+  function ownerFetch(login = "anthonymankaho") {
+    return vi.fn(async (url) => {
+      if (String(url) === "https://api.github.com/user") return Response.json({ login });
+      return new Response(SYSTEM_HTML, { status: 200 });
+    });
+  }
+
+  it("injects the capture bootstrap into allowlisted ideal HTML with a valid token", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(SYSTEM_HTML, { status: 200 })));
+    const env = { ...makeEnv(), IDEAL_STANDALONE_CODE: "ideal-code", GH_REPO_READ_TOKEN: "server-pat" };
+    const response = await worker.fetch(pagesRequest("accounting-system", { system: "ideal", code: "ideal-code" }), env);
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    const at = html.indexOf(SCRIPT_OPEN);
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(html.indexOf("</head>"));
+    expect(html).toContain("<title>System</title>");
+    expect(html).toContain("<body>app</body>");
+    expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store, max-age=0");
+    const m = /window\.__wl=\{t:"([^"]+)",s:"ideal"\}/.exec(html);
+    expect(m).not.toBeNull();
+    expect(await verifyLogToken(env, m[1])).toEqual({ ok: true, system: "ideal" });
+  });
+
+  it("never injects into sal (outside the allowlist) and keeps its HTML byte-identical", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(SYSTEM_HTML, { status: 200 })));
+    const env = { ...makeEnv(), SAL_STANDALONE_CODE: "sal-code", GH_REPO_READ_TOKEN: "server-pat" };
+    const response = await worker.fetch(pagesRequest("accounting-system", { system: "sal", code: "sal-code" }), env);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(SYSTEM_HTML);
+  });
+
+  it("keeps the streaming path when WORKLOG_SECRET is not configured yet", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(SYSTEM_HTML, { status: 200 })));
+    const env = { MPL_STANDALONE_CODE: "mpl-code", GH_REPO_READ_TOKEN: "server-pat" };
+    const response = await worker.fetch(pagesRequest("accounting-system", { system: "mpl", code: "mpl-code" }), env);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(SYSTEM_HTML);
+  });
+
+  it("rejects worklog-event from a foreign or missing origin with 403", async () => {
+    const env = makeEnv();
+    const token = await signLogToken(env, "mpl");
+    const payload = { token, user: "Ada", kind: "login", detail: "" };
+    const foreign = new Request("https://myvault-api.example/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+      body: JSON.stringify({ action: "worklog-event", payload })
+    });
+    expect((await worker.fetch(foreign, env)).status).toBe(403);
+    const noOrigin = new Request("https://myvault-api.example/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "worklog-event", payload })
+    });
+    expect((await worker.fetch(noOrigin, env)).status).toBe(403);
+    expect(env.WORKLOG.put).not.toHaveBeenCalled();
+  });
+
+  it("accepts worklog-event from an allowlisted origin with a valid token (no owner auth)", async () => {
+    const env = makeEnv();
+    const token = await signLogToken(env, "mpl");
+    const response = await worker.fetch(pagesRequest("worklog-event", { token, user: "Ada", kind: "login", detail: "" }), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(env.WORKLOG.put).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a tampered token on worklog-event with 403 even from an allowed origin", async () => {
+    const env = makeEnv();
+    const token = await signLogToken(env, "mpl");
+    const tampered = token.slice(0, -1) + (token.endsWith("0") ? "1" : "0");
+    const response = await worker.fetch(pagesRequest("worklog-event", { token: tampered, user: "Ada", kind: "login", detail: "" }), env);
+    expect(response.status).toBe(403);
+    expect(env.WORKLOG.put).not.toHaveBeenCalled();
+  });
+
+  it("gates worklog-list on the owner (401 anonymous, 403 non-owner, 200 owner)", async () => {
+    const env = makeEnv();
+    const range = { from: "2026-12-10", to: "2026-12-11" };
+    const anon = await worker.fetch(pagesRequest("worklog-list", range), env);
+    expect(anon.status).toBe(401);
+    vi.stubGlobal("fetch", ownerFetch("someone-else"));
+    const other = await worker.fetch(pagesRequest("worklog-list", range, "Bearer other"), env);
+    expect(other.status).toBe(403);
+    vi.stubGlobal("fetch", ownerFetch());
+    const owner = await worker.fetch(pagesRequest("worklog-list", range, "Bearer owner"), env);
+    expect(owner.status).toBe(200);
+    expect(await owner.json()).toEqual({ rows: [] });
+  });
+
+  it("gates worklog-note on the owner and defaults user to the verified owner login", async () => {
+    const env = makeEnv();
+    const anon = await worker.fetch(pagesRequest("worklog-note", { text: "hi" }), env);
+    expect(anon.status).toBe(401);
+    vi.stubGlobal("fetch", ownerFetch());
+    const response = await worker.fetch(pagesRequest("worklog-note", { text: "Reviewed journals 已審閱" }, "Bearer owner"), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    const record = JSON.parse(env.WORKLOG.put.mock.calls[0][1]);
+    expect(record.kind).toBe("note");
+    expect(record.user).toBe("anthonymankaho");
+    expect(record.detail).toBe("Reviewed journals 已審閱");
+  });
+
+  it("rejects worklog-list and worklog-note from foreign origins with 403", async () => {
+    const env = makeEnv();
+    for (const action of ["worklog-list", "worklog-note"]) {
+      const request = new Request("https://myvault-api.example/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://evil.example", Authorization: "Bearer owner" },
+        body: JSON.stringify({ action, payload: { text: "hi", from: "2026-12-10", to: "2026-12-11" } })
+      });
+      expect((await worker.fetch(request, env)).status).toBe(403);
+    }
+    expect(env.WORKLOG.put).not.toHaveBeenCalled();
   });
 });

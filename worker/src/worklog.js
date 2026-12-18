@@ -1,8 +1,8 @@
 // Work Log 工作日誌 (Anthony, 2026-12-17) — central owner-only activity log for
 // the five MEYER systems. This module holds the per-session HMAC log token,
-// the `worklog-event` action and the owner-only list/note handlers; the capture
-// bootstrap is appended by a later task. Events are metadata only (who/when/
-// what kind/store labels + byte sizes) — never store values.
+// the `worklog-event` action, the owner-only list/note handlers and the capture
+// bootstrap injected into served system HTML. Events are metadata only (who/
+// when/what kind/store labels + byte sizes) — never store values.
 //
 // Token: `system.issuedAtMs.nonce.sigHex`, HMAC-SHA256 over
 // `system.issuedAtMs.nonce` with the WORKLOG_SECRET Worker secret, TTL 12 h.
@@ -264,4 +264,130 @@ export async function handleWorklogNote(payload, env, ownerLogin) {
     return { status: 502, body: { error: "Could not store the work log note. 未能儲存工作日誌備註。" } };
   }
   return { status: 200, body: { ok: true } };
+}
+
+// --- Capture bootstrap (Task 3) ----------------------------------------------
+// Injected by handleAccountingSystem right after the opening <head> tag of the
+// five allowlisted systems only. The bootstrap patches Storage.prototype in
+// EVERY same-origin realm (own window + recursive child iframes, on frame load
+// and via MutationObserver), because modules run in nested srcdoc realms with
+// their own prototypes. Wrappers call the original method FIRST (host errors
+// propagate untouched), then fire-and-forget a metadata-only event. The whole
+// bootstrap is wrapped in try/catch and fetch failures are swallowed, so it can
+// never break the host page. Local file:// copies carry no valid token, so
+// their events are rejected server-side, silently.
+
+const WORKLOG_API_URL = "https://myvault-api.anthonym-354.workers.dev";
+const COALESCE_MS = 2000; // trailing coalescing window across data keys
+const RESTORE_MIN_STORES = 8; // >= this many stores in one window = bulk restore
+const RESTORE_PREFIX = "Snapshot restore/import 還原／匯入";
+const BOOTSTRAP_DETAIL_MAX = DETAIL_MAX; // keep the flush under the event cap
+
+// Returns the full `<script id="worklog-capture">…</script>` element. The label
+// map is embedded so the client resolves exact keys first, then prefix entries
+// (e.g. ivt_), then falls back to the raw key — same order as the view.
+export function buildWorklogBootstrap(system, token) {
+  if (!WORKLOG_SYSTEMS.includes(system)) {
+    throw new Error("System is not in the work log allowlist.");
+  }
+  if (typeof token !== "string" || !token) {
+    throw new Error("A work log token is required.");
+  }
+  const js = `(function(){try{
+var SYS=${JSON.stringify(system)},TOKEN=${JSON.stringify(token)};
+var API=${JSON.stringify(WORKLOG_API_URL)};
+var LABELS=${JSON.stringify(STORE_LABELS)};
+var CO=SYS+"_";
+var SESSION_KEY=CO+"hub_current_session";
+var ACCOUNTS_KEY=CO+"hub_accounts";
+var DETAIL_MAX=${BOOTSTRAP_DETAIL_MAX};
+window.__wl={t:${JSON.stringify(token)},s:${JSON.stringify(system)}};
+var seenSession=false,lastUser="",pending=new Map(),timer=null;
+function post(kind,user,detail,bytes){try{
+var payload={token:TOKEN,user:user,kind:kind,detail:detail};
+if(typeof bytes==="number")payload.bytes=bytes;
+var p=fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"worklog-event",payload:payload})});
+if(p&&typeof p.catch==="function")p.catch(function(){});
+}catch(e){}}
+function currentUser(){var u="";try{u=localStorage.getItem(SESSION_KEY)||"";}catch(e){}
+if(!u)u=lastUser;if(!u)u="unknown";return String(u).slice(0,64);}
+function labelFor(key){var suffix=key.slice(CO.length);
+if(Object.prototype.hasOwnProperty.call(LABELS,suffix))return LABELS[suffix];
+for(var k in LABELS){if(k.charAt(k.length-1)==="_"&&suffix.indexOf(k)===0)return LABELS[k];}
+return key;}
+function isDataKey(key){if(typeof key!=="string"||key.indexOf(CO)!==0)return false;
+if(key===SESSION_KEY||key===ACCOUNTS_KEY)return false;
+var suffix=key.slice(CO.length);
+if(/seed/i.test(suffix))return false;
+if(suffix==="system_embedded_applied")return false;
+if(/(^|_)(ai|chat)(_|$)/i.test(suffix))return false;
+return true;}
+function byteSize(value){try{return new TextEncoder().encode(String(value)).length;}catch(e){return String(value).length;}}
+function flush(){timer=null;if(pending.size===0)return;
+var count=0,labels=[],total=0;
+pending.forEach(function(bytes,key){count+=1;total+=bytes;var l=labelFor(key);if(labels.indexOf(l)===-1)labels.push(l);});
+pending.clear();
+var detail=labels.join(", ")+" · "+total+" B";
+if(count>=${RESTORE_MIN_STORES})detail=${JSON.stringify(RESTORE_PREFIX)}+" · "+detail;
+if(detail.length>DETAIL_MAX)detail=detail.slice(0,DETAIL_MAX);
+post("save",currentUser(),detail,total);}
+function buffer(key,value){pending.set(key,byteSize(value));
+if(timer!==null)clearTimeout(timer);
+timer=setTimeout(flush,${COALESCE_MS});}
+function onWrite(key,value,removed){
+if(key===SESSION_KEY){
+if(removed){if(seenSession){seenSession=false;post("logout",lastUser||"unknown","");}}
+else{var u=String(value==null?"":value);if(u){seenSession=true;lastUser=u.slice(0,64);post("login",lastUser,"");}}
+return;}
+if(isDataKey(key))buffer(key,removed?"":value);}
+function patchRealm(win){try{
+if(!win||win.__wlPatched)return;
+var proto=win.Storage&&win.Storage.prototype;
+if(!proto||typeof proto.setItem!=="function"||typeof proto.removeItem!=="function")return;
+win.__wlPatched=true;
+var origSet=proto.setItem,origRemove=proto.removeItem;
+proto.setItem=function(key,value){origSet.call(this,key,value);try{onWrite(String(key),value,false);}catch(e){}};
+proto.removeItem=function(key){origRemove.call(this,key);try{onWrite(String(key),null,true);}catch(e){}};
+}catch(e){}}
+function sameOrigin(win){try{return win.location.origin===window.location.origin;}catch(e){return false;}}
+function patchFrame(frame){try{var win=frame.contentWindow;if(win)installRealm(win);}catch(e){}}
+function attachFrame(frame){try{
+if(!frame||frame.__wlAttached)return;
+frame.__wlAttached=true;
+if(typeof frame.addEventListener==="function")frame.addEventListener("load",function(){patchFrame(frame);});
+patchFrame(frame);
+}catch(e){}}
+function walkFrames(win){try{
+var doc=win.document;
+if(!doc||typeof doc.querySelectorAll!=="function")return;
+var frames=doc.querySelectorAll("iframe");
+for(var i=0;i<frames.length;i++)attachFrame(frames[i]);
+}catch(e){}}
+function observeDocument(win){try{
+var doc=win.document;
+if(typeof MutationObserver!=="function"||!doc||!doc.documentElement||doc.__wlObserved)return;
+doc.__wlObserved=true;
+var mo=new MutationObserver(function(records){try{
+for(var i=0;i<records.length;i++){var added=records[i].addedNodes||[];
+for(var j=0;j<added.length;j++){var n=added[j];
+if(!n||n.nodeType!==1)continue;
+if(n.tagName==="IFRAME")attachFrame(n);
+if(typeof n.querySelectorAll==="function"){var inner=n.querySelectorAll("iframe");
+for(var k=0;k<inner.length;k++)attachFrame(inner[k]);}}}
+}catch(e){}});
+mo.observe(doc.documentElement,{childList:true,subtree:true});
+}catch(e){}}
+function installRealm(win){try{
+if(!win||!sameOrigin(win))return;
+patchRealm(win);
+observeDocument(win);
+walkFrames(win);
+}catch(e){}}
+patchRealm(window);
+try{var existing=localStorage.getItem(SESSION_KEY);
+if(existing){seenSession=true;lastUser=String(existing).slice(0,64);post("resume",lastUser,"");}}catch(e){}
+observeDocument(window);
+walkFrames(window);
+}catch(e){}})();`;
+  return `<script id="worklog-capture">${js}</script>`;
 }
