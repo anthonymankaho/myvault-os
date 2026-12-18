@@ -48,6 +48,36 @@ body:has(.qwen-panel[open]) {
   line-height: 1.7;
   border-bottom: 1px solid var(--line);
 }
+.qwen-setup {
+  display: grid;
+  gap: 7px;
+  padding: 14px 24px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.qwen-setup label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+.qwen-setup input,
+.qwen-setup select {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid #3e5348;
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 8px 10px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.qwen-setup p {
+  margin: 0 0 5px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
 .qwen-scroll {
   flex: 1;
   min-height: 0;
@@ -235,6 +265,9 @@ body:has(.qwen-panel[open]) {
   }
   .qwen-intro {
     padding: 0 20px 15px;
+  }
+  .qwen-setup {
+    padding: 12px 20px 14px;
   }
   .qwen-scroll {
     padding: 18px 20px;

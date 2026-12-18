@@ -23,7 +23,7 @@ export function createQwenController(app) {
   };
   return {
     memory,
-    async send(message, { retry = false } = {}) {
+    async send(message, { retry = false, model = "qwen3.8-flash", apiKey = "" } = {}) {
       if (memory.busy) return;
       if (!app.isSignedIn()) throw Error("Sign in with GitHub to use Qwen.");
       memory.pending = null;
@@ -56,7 +56,7 @@ export function createQwenController(app) {
         const result = validateReply(
           await app.call(
             "qwen",
-            { message, history: prior, vault },
+            { message, history: prior, vault, model, ...(apiKey ? { apiKey } : {}) },
             { signal: request.signal },
           ),
           baseline,
@@ -140,7 +140,7 @@ export function mountQwenPanel(app, document) {
   panel.className = "qwen-panel";
   panel.setAttribute("aria-labelledby", "qwen-title");
   panel.setAttribute("aria-modal", "true");
-  panel.innerHTML = `<div class="qwen-shell"><header class="qwen-heading"><div><p class="eyebrow">Your workspace assistant</p><h2 id="qwen-title">Ask Qwen</h2></div><button class="dialog-close" id="qwen-close" type="button" aria-label="Close Qwen">×</button></header><p class="qwen-intro">Uses a compact copy of your current local vault, including unsaved changes. Qwen may search it while working, then propose changes for your review — nothing applies until you confirm. Changes sync only when you save.</p><div class="qwen-scroll" id="qwen-scroll"><div id="qwen-conversation" role="log" aria-label="Qwen conversation" aria-live="polite" aria-relevant="additions text"></div><div id="qwen-feedback" role="status" aria-live="polite"></div><div id="qwen-quota" role="status"></div><div id="qwen-proposals"></div></div><form class="qwen-composer" id="qwen-form"><label for="qwen-message">Message Qwen</label><textarea id="qwen-message" rows="3" maxlength="4000" placeholder="Help me plan a project, organize notes, or update a skill…" required></textarea><div class="qwen-composer-actions"><span>Conversation stays in memory.</span><button class="button button-primary" type="submit" id="qwen-send">Send</button></div></form></div>`;
+  panel.innerHTML = `<div class="qwen-shell"><header class="qwen-heading"><div><p class="eyebrow">Your workspace assistant</p><h2 id="qwen-title">Ask Qwen</h2></div><button class="dialog-close" id="qwen-close" type="button" aria-label="Close Qwen">×</button></header><form class="qwen-setup" autocomplete="off"><label for="qwen-api-key">Qwen Token Plan API Key</label><input id="qwen-api-key" type="password" inputmode="text" autocomplete="off" spellcheck="false" placeholder="sk-sp-…"><p>Used for each request over HTTPS, held only in this open panel, and cleared when it closes. Leave empty to use the configured Worker key.</p><label for="qwen-model">Model</label><select id="qwen-model"><optgroup label="Text / reasoning"><option value="auto">auto</option><option value="qwen4-max">qwen4-max</option><option value="qwen3.8-max">qwen3.8-max</option><option value="qwen3.8-flash" selected>qwen3.8-flash</option><option value="qwen3.7-plus">qwen3.7-plus</option><option value="qwen3.7-max">qwen3.7-max</option><option value="qwen3.6-flash">qwen3.6-flash</option></optgroup><optgroup label="Image and audio (separate API mode required)"><option value="qwen-audio-3.0-asr-flash">qwen-audio-3.0-asr-flash</option><option value="qwen-audio-3.0-realtime-plus">qwen-audio-3.0-realtime-plus</option><option value="qwen-audio-3.0-tts-plus">qwen-audio-3.0-tts-plus</option><option value="qwen-image-3.0-pro">qwen-image-3.0-pro</option></optgroup></select><p>Audio and image models use different interfaces; they are listed here but cannot run through the current vault chat yet.</p></form><p class="qwen-intro">Uses a compact copy of your current local vault, including unsaved changes. Qwen may search it while working, then propose changes for your review — nothing applies until you confirm. Changes sync only when you save.</p><div class="qwen-scroll" id="qwen-scroll"><div id="qwen-conversation" role="log" aria-label="Qwen conversation" aria-live="polite" aria-relevant="additions text"></div><div id="qwen-feedback" role="status" aria-live="polite"></div><div id="qwen-quota" role="status"></div><div id="qwen-proposals"></div></div><form class="qwen-composer" id="qwen-form"><label for="qwen-message">Message Qwen</label><textarea id="qwen-message" rows="3" maxlength="4000" placeholder="Help me plan a project, organize notes, or update a skill…" required></textarea><div class="qwen-composer-actions"><span>Conversation stays in memory.</span><button class="button button-primary" type="submit" id="qwen-send">Send</button></div></form></div>`;
   document.body.append(panel);
   const controller = createQwenController(app),
     memory = controller.memory;
@@ -150,6 +150,8 @@ export function mountQwenPanel(app, document) {
   const quota = panel.querySelector("#qwen-quota");
   const proposals = panel.querySelector("#qwen-proposals");
   const input = panel.querySelector("#qwen-message");
+  const apiKeyInput = panel.querySelector("#qwen-api-key");
+  const modelInput = panel.querySelector("#qwen-model");
   const send = panel.querySelector("#qwen-send");
   const form = panel.querySelector("#qwen-form");
   const displayValue = (value) =>
@@ -182,8 +184,11 @@ export function mountQwenPanel(app, document) {
       ? `<p${memory.quota.used >= memory.quota.limit * 0.8 ? ' data-warn="true"' : ""}>Tokens this month: ${memory.quota.used.toLocaleString()} / ${memory.quota.limit.toLocaleString()}</p>`
       : "";
     history.setAttribute("aria-busy", String(memory.busy));
-    send.disabled = memory.busy || !available || Date.now() < retryReadyAt;
-    input.disabled = memory.busy || !available;
+    const textModel = ["auto", "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.7-plus", "qwen3.7-max", "qwen3.6-flash"].includes(modelInput.value);
+    send.disabled = memory.busy || !available || !textModel || Date.now() < retryReadyAt;
+    input.disabled = memory.busy || !available || !textModel;
+    apiKeyInput.disabled = memory.busy;
+    modelInput.disabled = memory.busy;
     send.textContent = memory.busy ? "Thinking…" : Date.now() < retryReadyAt ? "Wait to retry" : "Send";
     feedback.dataset.kind = memory.error ? "error" : "";
     const unavailable = [
@@ -193,6 +198,8 @@ export function mountQwenPanel(app, document) {
     ].includes(memory.error?.code);
     feedback.innerHTML = !available
       ? `<p>Qwen is unavailable until you sign in with GitHub and load your vault.</p>`
+      : !textModel
+        ? `<p>This model needs its dedicated image or audio interface; it is not available in vault chat yet.</p>`
       : memory.busy
         ? `<p>Qwen is thinking. Your vault is unchanged.</p>`
         : memory.error
@@ -261,7 +268,7 @@ export function mountQwenPanel(app, document) {
     let pending;
     memory.lastPrompt = message;
     try {
-      pending = controller.send(message, { retry });
+    pending = controller.send(message, { retry, model: modelInput.value, apiKey: apiKeyInput.value.trim() });
     } catch (error) {
       memory.error = { message: error.message };
       renderPanel();
@@ -286,6 +293,7 @@ export function mountQwenPanel(app, document) {
     event.preventDefault();
     submit(input.value.trim());
   });
+  modelInput.addEventListener("change", renderPanel);
   trigger.addEventListener("click", () => {
     renderPanel();
     panel.showModal();
@@ -294,7 +302,7 @@ export function mountQwenPanel(app, document) {
   panel
     .querySelector("#qwen-close")
     .addEventListener("click", () => panel.close());
-  panel.addEventListener("close", () => trigger.focus());
+  panel.addEventListener("close", () => { apiKeyInput.value = ""; trigger.focus(); });
   return controller;
 }
 

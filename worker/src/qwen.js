@@ -89,8 +89,16 @@ export async function handleQwen(payload, authorization, env) {
 	if (typeof authorization !== 'string' || !/^Bearer [^\s]{10,512}$/.test(authorization))
 		throw new AIError('Sign in with GitHub to use Qwen.', 401, 'AI_AUTH_REQUIRED');
 	let input;
+	const selectedModel = payload?.model ?? env.QWEN_MODEL ?? 'qwen-plus';
+	const apiKey = payload?.apiKey || env.DASHSCOPE_API_KEY;
+	const textModels = new Set(['auto', 'qwen4-max', 'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3.7-max', 'qwen3.6-flash']);
+	if (!textModels.has(selectedModel))
+		throw new AIError('This model requires its dedicated image or audio interface and cannot run in vault chat yet.', 400, 'AI_MODEL_MODE_UNSUPPORTED');
+	if (payload?.apiKey != null && (typeof payload.apiKey !== 'string' || payload.apiKey.length > 512 || !/^sk-sp-[A-Za-z0-9_-]{10,}$/.test(payload.apiKey)))
+		throw new AIError('Enter a valid Qwen Token Plan key, or leave the field empty to use the configured Worker key.', 400, 'AI_INVALID_KEY');
 	try {
-		input = validateRequest(payload);
+		const { model: _model, apiKey: _apiKey, ...requestPayload } = payload;
+		input = validateRequest(requestPayload);
 	} catch (error) {
 		throw new AIError(error.message, 400, 'AI_INVALID_REQUEST');
 	}
@@ -146,10 +154,10 @@ export async function handleQwen(payload, authorization, env) {
 		base.username ||
 		base.password ||
 		base.port ||
-		!env.DASHSCOPE_API_KEY
+		!apiKey
 	)
 		throw new AIError('Qwen is unavailable. Configure the approved endpoint and Worker secret.', 503, 'AI_UNAVAILABLE');
-	const model = env.QWEN_MODEL || 'qwen-plus';
+	const model = selectedModel;
 	if (!/^[a-z0-9][a-z0-9._:-]{0,127}$/i.test(model)) throw new AIError('The Qwen model configuration is invalid.', 503, 'AI_UNAVAILABLE');
 
 	try {
@@ -175,10 +183,10 @@ export async function handleQwen(payload, authorization, env) {
 				base.href.replace(/\/$/, '') + '/chat/completions',
 				{
 					method: 'POST',
-					headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.DASHSCOPE_API_KEY}` },
+					headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
 					body: JSON.stringify({
 						model,
-						response_format: { type: 'json_object' },
+						...(model === 'auto' ? {} : { response_format: { type: 'json_object' } }),
 						temperature: 0.2,
 						max_tokens: 4096,
 						...(model.startsWith('qwen3') ? { enable_thinking: false } : {}),
@@ -241,7 +249,7 @@ export async function handleQwen(payload, authorization, env) {
 			const reply = validateReply(parsed, input.vault);
 			// A defensive final check also covers an upstream accidentally echoing a secret.
 			const serialized = JSON.stringify({ ...reply, steps });
-			if ([env.DASHSCOPE_API_KEY, authorization, authorization.slice(7)].some((secret) => secret && serialized.includes(secret)))
+			if ([apiKey, authorization, authorization.slice(7)].some((secret) => secret && serialized.includes(secret)))
 				throw new Error('Credential echo rejected.');
 			return { ...reply, steps, ...(kv ? { quota: { used, limit: quotaLimit } } : {}) };
 		}
