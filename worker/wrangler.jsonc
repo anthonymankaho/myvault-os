@@ -27,7 +27,9 @@
   // Monthly token quota accounting (QWEN_USAGE KV, production ID wired below;
   // add a preview_id for wrangler dev with:
   //   npx wrangler kv namespace create QWEN_USAGE --preview
+  // WORKLOG KV: Work Log 工作日誌 events (keys wl:{YYYYMMDD}:…, 180-day TTL).
   "kv_namespaces": [
-    { "binding": "QWEN_USAGE", "id": "a3c1595319134c3c99647ae4591e3170" }
+    { "binding": "QWEN_USAGE", "id": "a3c1595319134c3c99647ae4591e3170" },
+    { "binding": "WORKLOG", "id": "f0c660fd6ba545acb11751c2bc260d7f" }
   ]
 }
