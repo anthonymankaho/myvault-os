@@ -1882,15 +1882,28 @@ function renderWorklog() {
       return;
     }
     const cell = 'style="text-align:left;padding:6px 8px;border-top:1px solid rgba(148,163,184,.25)"';
+    // Render in Asia/Hong_Kong explicitly so the "(HK)" column label is true
+    // on any machine, not just one whose browser locale is already HK.
+    const hkTime = (ts) =>
+      new Date(ts).toLocaleString("en-GB", {
+        timeZone: "Asia/Hong_Kong",
+        hourCycle: "h23",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
     const rows = wl.rows.map((row) => `
       <tr>
-        <td ${cell}>${escapeHtml(formatTime(row.ts))}</td>
+        <td ${cell}>${escapeHtml(hkTime(row.ts))}</td>
         <td ${cell}><b>${escapeHtml(row.user)}</b></td>
         <td ${cell}>${row.system ? escapeHtml(worklogSystemLabel(row.system)) : "General 一般"}</td>
         <td ${cell}>${escapeHtml(WORKLOG_KIND_LABELS[row.kind] || row.kind)}</td>
         <td ${cell}>${escapeHtml(row.detail || "")}</td>
       </tr>`).join("");
-    box.innerHTML = `<table id="worklog-table" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th ${cell}>Time 時間</th><th ${cell}>Person 人員</th><th ${cell}>System 系統</th><th ${cell}>Event 事件</th><th ${cell}>Detail 詳情</th></tr></thead><tbody>${rows}</tbody></table>`;
+    box.innerHTML = `<table id="worklog-table" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th ${cell}>Time (HK) 時間（HK）</th><th ${cell}>Person 人員</th><th ${cell}>System 系統</th><th ${cell}>Event 事件</th><th ${cell}>Detail 詳情</th></tr></thead><tbody>${rows}</tbody></table>`;
   };
 
   const loadWorklog = async () => {
@@ -1902,15 +1915,22 @@ function renderWorklog() {
     paintRows();
     try {
       const general = wl.system === WORKLOG_GENERAL;
+      // The Worker buckets events by UTC day, but these filters are HK days
+      // (UTC+8): an HK day begins at 16:00 UTC the previous day. Widen the
+      // request one day on the from side so HK 00:00–07:59 events are fetched,
+      // then keep only rows whose HK date key falls inside the chosen range.
       const result = await call("worklog-list", {
-        from: wl.from,
+        from: addDateDays(wl.from, -1),
         to: wl.to,
         system: general ? "" : wl.system,
         user: wl.person,
         kind: wl.kind,
       });
       if (epoch !== wl.epoch) return; // a newer fetch (or re-render) superseded this one
-      let rows = Array.isArray(result.rows) ? result.rows : [];
+      let rows = (Array.isArray(result.rows) ? result.rows : []).filter((row) => {
+        const day = hkDateKey(row.ts);
+        return day >= wl.from && day <= wl.to;
+      });
       // Carried ruling: worklog-list treats system:"" as "no filter", so the
       // "General notes" option is applied client-side — notes with no system.
       if (general) rows = rows.filter((row) => row.kind === "note" && (row.system || "") === "");

@@ -78,7 +78,13 @@ async function readStandaloneCode(env, systemKey) {
   return env[ACCOUNTING_SYSTEMS[systemKey].standaloneSecret] || "";
 }
 
-async function verifyOwner(authorization, env) {
+// `forbiddenMessage` lets each owner-only action phrase its 403 in its own
+// terms; the default keeps the auditor-code copy for the existing callers.
+async function verifyOwner(
+  authorization,
+  env,
+  forbiddenMessage = "Only the vault owner can manage auditor access codes."
+) {
   if (typeof authorization !== "string" || !/^Bearer\s+\S+$/i.test(authorization)) {
     return { ok: false, status: 401, error: "Sign in with GitHub to manage auditor access codes." };
   }
@@ -98,12 +104,15 @@ async function verifyOwner(authorization, env) {
   const login = String(user.login || "");
   const allowed = String(env.QWEN_ALLOWED_GITHUB_USER || "anthonymankaho");
   if (login.toLowerCase() !== allowed.toLowerCase()) {
-    return { ok: false, status: 403, error: "Only the vault owner can manage auditor access codes." };
+    return { ok: false, status: 403, error: forbiddenMessage };
   }
   // `login` lets owner-only actions (e.g. worklog-note) default the acting user
   // to the verified GitHub identity.
   return { ok: true, login };
 }
+
+// Bilingual 403 copy for the owner-only work log actions (list + note).
+const WORKLOG_OWNER_ONLY = "Only the vault owner can open the work log. 工作日誌只限管理員查閱。";
 
 async function handleSetStandaloneCode(payload, authorization, env, origin) {
   if (!origin || !ALLOWED_ORIGINS.has(origin)) {
@@ -636,14 +645,14 @@ export default {
       }
       case "worklog-list": {
         if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
-        const owner = await verifyOwner(request.headers.get("Authorization"), env);
+        const owner = await verifyOwner(request.headers.get("Authorization"), env, WORKLOG_OWNER_ONLY);
         if (!owner.ok) return errorResponse(owner.error, owner.status, origin);
         const result = await handleWorklogList(payload, env);
         return jsonResponse(result.body, result.status, origin);
       }
       case "worklog-note": {
         if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
-        const owner = await verifyOwner(request.headers.get("Authorization"), env);
+        const owner = await verifyOwner(request.headers.get("Authorization"), env, WORKLOG_OWNER_ONLY);
         if (!owner.ok) return errorResponse(owner.error, owner.status, origin);
         const result = await handleWorklogNote(payload, env, owner.login);
         return jsonResponse(result.body, result.status, origin);

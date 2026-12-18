@@ -150,6 +150,12 @@ The Accounting view's **Owner · System files 管理員・系統檔案** panel l
 - `GH_REPO_READ_TOKEN` currently reuses the owner's gh OAuth token (broad repo scope) as an interim measure; replace it with a fine-grained Contents-read-only PAT on GPL/EIC/MPL when convenient.
 - Local note: workerd/vitest cannot run on the Surface Book (directory-creation blocked); Worker changes are verified by deploying and probing the live endpoint. The desktop `myvault-os` clone is diverged (ahead 54 / behind 75) — deploy from a fresh `origin/main` worktree, never from that clone.
 
+## Work Log 工作日誌
+
+The **Work Log** view (nav item after Accounting System, deep link [`#worklog`](https://anthonymankaho.github.io/myvault-os/#worklog)) is an **owner-only** operational journal across the five MEYER systems (MPL · GPL · EIC · IDEAL · MCL). The Worker injects a capture bootstrap into served system HTML and automatically records **login**, **resume** (page open restoring an existing session), **logout** and coalesced **save** events (one row per 2-second write window, with friendly store labels and byte sizes); the owner can also add narrative **notes** in the view. **Metadata only — never balances, journal lines or any store values.** Events live in the `WORKLOG` KV namespace with **180-day retention**. Filters: date range (HK days), person, system, event kind. Each system's Access Control panel carries a **Working History 工作日誌** button opening the `#worklog` deep link in a new tab. This is an operational journal, **not a tamper-proof audit**: events report the username the session claims, and the per-session token proves system access, not identity. SAL and MINGS activity never enters this log.
+
+工作日誌（側欄喺 Accounting System 之後，深層連結 [`#worklog`](https://anthonymankaho.github.io/myvault-os/#worklog)）係**只限管理員**嘅營運日誌，涵蓋五個 MEYER 系統（MPL · GPL · EIC · IDEAL · MCL）。Worker 喺送出系統 HTML 時注入記錄程式，自動記錄**登入**、**恢復**（開頁還原現有工作階段）、**登出**同合併嘅**儲存**事件（每 2 秒寫入窗口一行，附儲存標籤同位元組大小）；管理員亦可喺畫面新增敘述**備註**。**只記元數據——絕唔記錄結餘、分錄或任何儲存內容。**事件存於 `WORKLOG` KV，保留 **180 日**。過濾：日期範圍（HK 日）、人員、系統、事件類型。每個系統嘅 Access Control 面板都有「**Working History 工作日誌**」按鈕，喺新分頁開啟 `#worklog` 深層連結。呢個係營運日誌，**唔係防篡改嘅安全審計**：事件記錄工作階段聲稱嘅用戶名，工作階段權杖只證明系統存取權，唔證明身份。SAL 同 MINGS 嘅活動絕不入呢個日誌。
+
 ## Screenshot
 
 _Screenshot coming soon._

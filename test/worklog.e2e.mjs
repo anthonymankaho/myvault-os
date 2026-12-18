@@ -12,28 +12,39 @@
 //      the Journal tab UI, then burst a CoA note edit + "Post balanced
 //      vouchers" inside one coalescing window -> ONE coalesced save row with
 //      friendly store labels, written from the module realm's own Storage.
-//   4. MyVault OS served locally (scratchpad serve-myvault.mjs, 127.0.0.1:8080)
+//   4. MyVault OS served locally (test/serve-myvault.mjs, 127.0.0.1:8080)
 //      with the owner token injected: #worklog renders the Ada rows, a note
 //      added via the form appears, the "General notes" system option shows
 //      only general notes (client-side filter), and a guest context sees the
 //      bilingual sign-in note with no table and no worklog-list fetch.
-//   5. Cleanup + ALL PASS / failure summary + exit code.
+//   5. In-script cleanup: every production WORKLOG KV row this run creates
+//      (Ada/ideal login/save events AND the owner note) is deleted via
+//      `wrangler kv key delete --remote` and verified gone, then the
+//      ALL PASS / failure summary + exit code.
 //
-// Run:  GH_TOKEN=$(gh auth token) node test/worklog.e2e.mjs
-// (GH_TOKEN falls back to `gh auth token` when not set.)
+// Setup (once, from the repo root):  cd worker && npm install
+//   (playwright-core is a pinned devDependency in worker/package.json; the
+//   require below anchors at worker/package.json, so no scratchpad is needed.)
+// Run (repo root, Git Bash):  GH_TOKEN=$(gh auth token) node test/worklog.e2e.mjs
+//   (GH_TOKEN falls back to `gh auth token` when not set.)
+// Chromium executable: defaults to the ms-playwright chromium-1243 install;
+//   override with WORKLOG_CHROMIUM=<full path to chrome.exe>.
+// Cleanup uses wrangler from worker/ (OAuth login must already be configured)
+//   and the WORKLOG namespace id read from worker/wrangler.jsonc.
 
 import { createRequire } from "node:module";
 import { spawn, execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const require = createRequire(
-  "C:/Users/User/AppData/Local/Temp/claude/c--Users-User-Desktop/d2908670-ec6d-4150-ac58-1cc197df4d2b/scratchpad/myvault-review/package.json",
-);
+const require = createRequire(new URL("../worker/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 
 const EXECUTABLE =
+  process.env.WORKLOG_CHROMIUM ||
   "C:/Users/User/AppData/Local/ms-playwright/chromium-1243/chrome-win64/chrome.exe";
-const SERVE_SCRIPT =
-  "C:/Users/User/AppData/Local/Temp/claude/c--Users-User-Desktop/d2908670-ec6d-4150-ac58-1cc197df4d2b/scratchpad/myvault-review/serve-myvault.mjs";
+const SERVE_SCRIPT = fileURLToPath(new URL("./serve-myvault.mjs", import.meta.url));
+const WORKER_DIR = fileURLToPath(new URL("../worker", import.meta.url));
 const API = "https://myvault-api.anthonym-354.workers.dev";
 const ORIGIN = "https://anthonymankaho.github.io";
 const PORTAL = "https://anthonymankaho.github.io/auditor-portal/";
@@ -47,8 +58,56 @@ if (!GH_TOKEN) {
 }
 
 const RUN_ID = Date.now();
+const NOTE_TEXT = `e2e worklog note ${RUN_ID}`;
 const utcDay = (offsetDays = 0) =>
   new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
+
+// ---- Production KV cleanup helpers (wrangler, remote WORKLOG namespace) ----
+// The namespace id is read from worker/wrangler.jsonc (binding WORKLOG).
+const WORKLOG_NAMESPACE_ID = (() => {
+  const config = readFileSync(
+    fileURLToPath(new URL("../worker/wrangler.jsonc", import.meta.url)),
+    "utf8",
+  );
+  const match = /"binding":\s*"WORKLOG",\s*"id":\s*"([a-f0-9]+)"/.exec(config);
+  if (!match) throw new Error("WORKLOG binding id not found in worker/wrangler.jsonc");
+  return match[1];
+})();
+const wrangler = (args) =>
+  execSync(`npx wrangler ${args}`, {
+    cwd: WORKER_DIR,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+// Watch yesterday/today/tomorrow (UTC) so a run crossing midnight is covered.
+const WATCH_DAYS = [utcDay(-1), utcDay(), utcDay(1)];
+const kvListDay = (day) => {
+  const out = wrangler(
+    `kv key list --remote --namespace-id ${WORKLOG_NAMESPACE_ID} --prefix wl:${day.replace(/-/g, "")}:`,
+  );
+  const start = out.indexOf("[");
+  const end = out.lastIndexOf("]");
+  if (start === -1 || end <= start) return [];
+  return JSON.parse(out.slice(start, end + 1)).map((entry) => entry.name);
+};
+const snapshotKeys = () => new Set(WATCH_DAYS.flatMap(kvListDay));
+const kvGetJson = (key) => {
+  try {
+    const out = wrangler(`kv key get "${key}" --remote --namespace-id ${WORKLOG_NAMESPACE_ID}`);
+    const start = out.indexOf("{");
+    const end = out.lastIndexOf("}");
+    return start === -1 || end <= start ? null : JSON.parse(out.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+};
+// A row belongs to THIS run iff it is an Ada/ideal event (phases 1-3 use only
+// the throwaway Ada portal account) or the run's uniquely-tagged owner note.
+// Anything else that appeared mid-run (genuine activity) is left untouched.
+const isRunRow = (value) =>
+  !!value &&
+  ((value.user === "Ada" && value.system === "ideal") ||
+    (value.kind === "note" && String(value.detail || "").includes(NOTE_TEXT)));
 
 let failures = 0;
 const check = (cond, msg) => {
@@ -127,10 +186,72 @@ async function waitTable(page, predicate, arg, timeoutMs = KV_VISIBILITY_TIMEOUT
   );
 }
 
+// Delete every production row this run created, then verify the keys are gone.
+// The note is the run's LAST write, so once it is listable and deleted, all
+// earlier rows have surfaced too; otherwise poll to the KV visibility deadline.
+async function cleanupProductionRows(beforeKeys) {
+  console.log("Cleanup: deleting production WORKLOG KV rows created by this run");
+  const deleted = new Set();
+  const kept = new Set();
+  const deadline = Date.now() + KV_VISIBILITY_TIMEOUT_MS;
+  let noteSeen = false;
+  for (;;) {
+    let fresh = [];
+    try {
+      fresh = [...snapshotKeys()].filter(
+        (key) => !beforeKeys.has(key) && !deleted.has(key) && !kept.has(key),
+      );
+    } catch (err) {
+      console.error("  cleanup list failed: " + (err.message || err));
+    }
+    for (const key of fresh) {
+      const value = kvGetJson(key);
+      if (!isRunRow(value)) {
+        kept.add(key);
+        console.log("  kept unrelated new key " + key);
+        continue;
+      }
+      try {
+        wrangler(`kv key delete "${key}" --remote --namespace-id ${WORKLOG_NAMESPACE_ID}`);
+        deleted.add(key);
+        console.log(`  deleted ${key} (${value.kind}/${value.system || "general"})`);
+        if (value.kind === "note" && String(value.detail || "").includes(NOTE_TEXT)) noteSeen = true;
+      } catch (err) {
+        check(false, `cleanup delete failed for ${key}: ${err.message || err}`);
+      }
+    }
+    if (noteSeen || Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+  }
+  // KV list can lag briefly after a delete; poll until the keys are gone.
+  let remaining = [];
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      remaining = [...snapshotKeys()].filter((key) => deleted.has(key));
+    } catch (err) {
+      console.error("  cleanup verify list failed: " + (err.message || err));
+      remaining = [...deleted]; // treat as unverified; retry
+    }
+    if (remaining.length === 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+  console.log(`  cleanup total: ${deleted.size} run row(s) deleted`);
+  check(
+    remaining.length === 0,
+    "deleted keys verified gone from WORKLOG KV" +
+      (remaining.length ? ` (still present: ${remaining.join(", ")})` : ""),
+  );
+}
+
 let browser = null;
 let server = null;
+let beforeKeys = null;
 
 try {
+  // Snapshot the production keys BEFORE any write so cleanup can diff exactly
+  // what this run created (login/save rows AND the note).
+  beforeKeys = snapshotKeys();
+
   // ---- Phase 1: portal code session -> Ada login -> owner sees the row ----
   console.log("Phase 1: portal unlock + Ada login -> worklog login row");
   const reveal = await api("reveal-standalone-code", { system: "ideal" });
@@ -354,7 +475,7 @@ try {
   );
   check(adaRowOk, "table includes the Ada/IDEAL login rows from phases 1-2");
 
-  const noteText = `e2e worklog note ${RUN_ID}`;
+  const noteText = NOTE_TEXT;
   await ownerPage.fill("#worklog-note-text", noteText);
   await ownerPage.click("#worklog-note-add");
   const noteVisible = await waitTable(
@@ -410,6 +531,14 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   if (server) server.kill();
+  if (beforeKeys) {
+    try {
+      await cleanupProductionRows(beforeKeys);
+    } catch (err) {
+      console.error("CLEANUP EXCEPTION: " + (err && err.stack ? err.stack : err));
+      failures += 1;
+    }
+  }
 }
 
 console.log(failures === 0 ? "\nWORKLOG E2E: ALL PASS" : `\nWORKLOG E2E: ${failures} FAILURE(S)`);

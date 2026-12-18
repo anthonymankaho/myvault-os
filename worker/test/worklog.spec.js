@@ -1035,6 +1035,8 @@ describe("worklog router + serve-time injection", () => {
     vi.stubGlobal("fetch", ownerFetch("someone-else"));
     const other = await worker.fetch(pagesRequest("worklog-list", range, "Bearer other"), env);
     expect(other.status).toBe(403);
+    // Worklog-specific bilingual 403 copy, not the auditor-code default.
+    expect(await other.json()).toEqual({ error: "Only the vault owner can open the work log. 工作日誌只限管理員查閱。" });
     vi.stubGlobal("fetch", ownerFetch());
     const owner = await worker.fetch(pagesRequest("worklog-list", range, "Bearer owner"), env);
     expect(owner.status).toBe(200);
@@ -1045,6 +1047,11 @@ describe("worklog router + serve-time injection", () => {
     const env = makeEnv();
     const anon = await worker.fetch(pagesRequest("worklog-note", { text: "hi" }), env);
     expect(anon.status).toBe(401);
+    vi.stubGlobal("fetch", ownerFetch("someone-else"));
+    const other = await worker.fetch(pagesRequest("worklog-note", { text: "hi" }, "Bearer other"), env);
+    expect(other.status).toBe(403);
+    expect(await other.json()).toEqual({ error: "Only the vault owner can open the work log. 工作日誌只限管理員查閱。" });
+    expect(env.WORKLOG.put).not.toHaveBeenCalled();
     vi.stubGlobal("fetch", ownerFetch());
     const response = await worker.fetch(pagesRequest("worklog-note", { text: "Reviewed journals 已審閱" }, "Bearer owner"), env);
     expect(response.status).toBe(200);
