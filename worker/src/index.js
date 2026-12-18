@@ -3,6 +3,7 @@ import { handleMomo } from "./momo.js";
 import { handleMcp } from "./mcp.js";
 import { handleOAuth } from "./oauth.js";
 import { handleAiGroup } from "./ai-group.js";
+import { handleGrokRewrite } from "./grok-rewrite.js";
 import { handleTeamPasswordRecovery, handleSetPersonalPassword, handleTeamRoster } from "./team-recovery.js";
 import { handleSendTeamCredentials } from "./team-credentials.js";
 import {
@@ -558,6 +559,24 @@ export default {
     const payload = body.payload ?? {};
 
     switch (body.action) {
+      case "grok-rewrite": {
+        if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
+        try {
+          const reply = await handleGrokRewrite(payload, env);
+          return new Response(JSON.stringify(reply), {
+            headers: { ...corsHeaders(origin), "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+          });
+        } catch (error) {
+          const known = error instanceof AIError;
+          return new Response(JSON.stringify({
+            error: known ? error.message : "Grok rewrite is temporarily unavailable.",
+            code: known ? error.code : "AI_UNAVAILABLE",
+          }), {
+            status: known ? error.status : 503,
+            headers: { ...corsHeaders(origin), "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+          });
+        }
+      }
       case 'momo':
       case 'qwen':
       case 'ai-group': {
