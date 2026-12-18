@@ -1,4 +1,5 @@
 // Work Log 工作日誌 — Task 1: token sign/verify + event action.
+// Task 2: owner list (day-range merge/filter/cap) + note action.
 // Unit-level tests with a mocked WORKLOG KV binding (production binding arrives in Task 4).
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -7,7 +8,9 @@ import {
   STORE_LABELS,
   signLogToken,
   verifyLogToken,
-  handleWorklogEvent
+  handleWorklogEvent,
+  handleWorklogList,
+  handleWorklogNote
 } from "../src/worklog.js";
 
 const SECRET = "test-worklog-secret";
@@ -242,5 +245,243 @@ describe("handleWorklogEvent", () => {
     const [first] = env.WORKLOG.put.mock.calls[0];
     const [second] = env.WORKLOG.put.mock.calls[1];
     expect(first).not.toBe(second);
+  });
+});
+
+// --- Task 2: list + note -----------------------------------------------------
+
+// Seed a record directly into the mocked KV with the production key scheme so
+// list tests control timestamps without waiting on Date.now().
+let seedCounter = 0;
+function seedRecord(env, record) {
+  const d = new Date(record.ts);
+  const p = (n, w = 2) => String(n).padStart(w, "0");
+  const day = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}`;
+  const time = `${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}${p(d.getUTCMilliseconds(), 3)}`;
+  const rand = (seedCounter++).toString(36).padStart(6, "0");
+  const key = `wl:${day}:${time}:${rand}`;
+  return env.WORKLOG.put(key, JSON.stringify(record), { expirationTtl: 15552000 });
+}
+
+// A KV mock whose list() returns synthetic keys (not backed by the put store),
+// for the 1000-keys/day and 2000-row caps. `days` maps YYYYMMDD -> record count.
+function makeBulkEnv(days, { listComplete = true } = {}) {
+  const values = new Map();
+  const keysByPrefix = new Map();
+  for (const [day, count] of Object.entries(days)) {
+    const base = Date.UTC(Number(day.slice(0, 4)), Number(day.slice(4, 6)) - 1, Number(day.slice(6, 8)));
+    const keys = [];
+    for (let i = 0; i < count; i++) {
+      const name = `wl:${day}:${String(i).padStart(9, "0")}:bulk${String(i % 100).padStart(2, "0")}`;
+      keys.push({ name });
+      values.set(name, JSON.stringify({ ts: base + i, system: "mpl", user: "Ada", kind: "save", detail: `row ${i}` }));
+    }
+    keysByPrefix.set(`wl:${day}:`, keys);
+  }
+  return {
+    WORKLOG_SECRET: SECRET,
+    WORKLOG: {
+      put: vi.fn(async () => {}),
+      get: vi.fn(async (name) => values.get(name) ?? null),
+      list: vi.fn(async ({ prefix }) => ({
+        keys: keysByPrefix.get(prefix) ?? [],
+        list_complete: listComplete,
+        cursor: listComplete ? undefined : "more"
+      }))
+    }
+  };
+}
+
+describe("handleWorklogList", () => {
+  it("merges two day prefixes inclusively, sorted ts desc, tolerating absent bytes", async () => {
+    const env = makeEnv();
+    await seedRecord(env, { ts: Date.UTC(2026, 11, 9, 23, 0), system: "mpl", user: "Ada", kind: "login", detail: "out of range" });
+    await seedRecord(env, { ts: Date.UTC(2026, 11, 10, 9, 0), system: "mpl", user: "Ada", kind: "login", detail: "" });
+    await seedRecord(env, { ts: Date.UTC(2026, 11, 11, 8, 0), system: "gpl", user: "Steven", kind: "save", detail: "Journal 日記帳", bytes: 2048 });
+    await seedRecord(env, { ts: Date.UTC(2026, 11, 11, 23, 59, 59, 999), system: "eic", user: "Ada", kind: "logout", detail: "" });
+    await seedRecord(env, { ts: Date.UTC(2026, 11, 12, 0, 0), system: "mcl", user: "Ada", kind: "login", detail: "out of range" });
+    const result = await handleWorklogList({ from: "2026-12-10", to: "2026-12-11" }, env);
+    expect(result.status).toBe(200);
+    const rows = result.body.rows;
+    expect(rows.map((r) => r.ts)).toEqual([
+      Date.UTC(2026, 11, 11, 23, 59, 59, 999),
+      Date.UTC(2026, 11, 11, 8, 0),
+      Date.UTC(2026, 11, 10, 9, 0)
+    ]);
+    expect(rows[1].bytes).toBe(2048);
+    expect(rows[0].bytes).toBeUndefined(); // optional field stays absent
+    expect(rows[2].bytes).toBeUndefined();
+    expect(rows[2]).toEqual({ ts: Date.UTC(2026, 11, 10, 9, 0), system: "mpl", user: "Ada", kind: "login", detail: "" });
+  });
+
+  it("filters by system, user and kind (individually and combined)", async () => {
+    const env = makeEnv();
+    await seedRecord(env, { ts: Date.UTC(2026, 11, 10, 9, 0), system: "mpl", user: "Ada", kind: "login", detail: "" });
+    await seedRecord(env, { ts: Date.UTC(2026, 11, 10, 10, 0), system: "mpl", user: "Steven", kind: "save", detail: "x" });
+    await seedRecord(env, { ts: Date.UTC(2026, 11, 10, 11, 0), system: "gpl", user: "Ada", kind: "save", detail: "y" });
+    await seedRecord(env, { ts: Date.UTC(2026, 11, 10, 12, 0), system: "gpl", user: "Ada", kind: "note", detail: "z" });
+    const bySystem = await handleWorklogList({ from: "2026-12-10", to: "2026-12-10", system: "mpl" }, env);
+    expect(bySystem.body.rows.map((r) => r.user)).toEqual(["Steven", "Ada"]);
+    const byUser = await handleWorklogList({ from: "2026-12-10", to: "2026-12-10", user: "Ada" }, env);
+    expect(byUser.body.rows).toHaveLength(3);
+    const byKind = await handleWorklogList({ from: "2026-12-10", to: "2026-12-10", kind: "save" }, env);
+    expect(byKind.body.rows.map((r) => r.system)).toEqual(["gpl", "mpl"]);
+    const combined = await handleWorklogList({ from: "2026-12-10", to: "2026-12-10", system: "gpl", user: "Ada", kind: "note" }, env);
+    expect(combined.body.rows).toHaveLength(1);
+    expect(combined.body.rows[0].detail).toBe("z");
+  });
+
+  it("rejects an inverted range (from > to) with 400", async () => {
+    const env = makeEnv();
+    const result = await handleWorklogList({ from: "2026-12-11", to: "2026-12-10" }, env);
+    expect(result.status).toBe(400);
+  });
+
+  it("rejects invalid or missing date strings with 400", async () => {
+    const env = makeEnv();
+    for (const bad of ["2026-13-01", "2026-02-30", "2026-1-01", "17-12-2026", "not-a-date", "", null, undefined, 42]) {
+      expect((await handleWorklogList({ from: bad, to: "2026-12-17" }, env)).status).toBe(400);
+      expect((await handleWorklogList({ from: "2026-12-10", to: bad }, env)).status).toBe(400);
+    }
+    expect((await handleWorklogList({}, env)).status).toBe(400);
+  });
+
+  it("rejects an unreasonably large range with 400 (bounded day loop)", async () => {
+    const env = makeEnv();
+    const result = await handleWorklogList({ from: "2020-01-01", to: "2026-12-17" }, env);
+    expect(result.status).toBe(400);
+  });
+
+  it("returns {rows:[]} for an empty range", async () => {
+    const env = makeEnv();
+    const result = await handleWorklogList({ from: "2026-12-10", to: "2026-12-11" }, env);
+    expect(result).toEqual({ status: 200, body: { rows: [] } });
+  });
+
+  it("caps a day at 1000 keys and never follows the cursor", async () => {
+    const env = makeBulkEnv({ "20261210": 1000 }, { listComplete: false });
+    const result = await handleWorklogList({ from: "2026-12-10", to: "2026-12-10" }, env);
+    expect(result.status).toBe(200);
+    expect(result.body.rows).toHaveLength(1000);
+    expect(env.WORKLOG.list).toHaveBeenCalledTimes(1);
+    expect(env.WORKLOG.list).toHaveBeenCalledWith({ prefix: "wl:20261210:", limit: 1000 });
+    expect(env.WORKLOG.get).toHaveBeenCalledTimes(1000);
+  });
+
+  it("caps total rows at 2000 across days, keeping the newest", async () => {
+    const env = makeBulkEnv({ "20261210": 1000, "20261211": 1000, "20261212": 1000 });
+    const result = await handleWorklogList({ from: "2026-12-10", to: "2026-12-12" }, env);
+    expect(result.status).toBe(200);
+    const rows = result.body.rows;
+    expect(rows).toHaveLength(2000);
+    expect(rows[0].ts).toBe(Date.UTC(2026, 11, 12) + 999);
+    for (let i = 1; i < rows.length; i++) expect(rows[i - 1].ts).toBeGreaterThanOrEqual(rows[i].ts);
+    expect(rows[rows.length - 1].ts).toBeGreaterThanOrEqual(Date.UTC(2026, 11, 11));
+  });
+
+  it("skips expired (null) and corrupt values without failing the whole list", async () => {
+    const env = makeEnv();
+    await seedRecord(env, { ts: Date.UTC(2026, 11, 10, 9, 0), system: "mpl", user: "Ada", kind: "login", detail: "" });
+    const goodKey = env.WORKLOG.put.mock.calls[0][0];
+    await env.WORKLOG.put("wl:20261210:100000000:gone00", JSON.stringify({ ts: 1 }), { expirationTtl: 15552000 });
+    await env.WORKLOG.put("wl:20261210:110000000:bad000", "not json", { expirationTtl: 15552000 });
+    const originalGet = env.WORKLOG.get;
+    env.WORKLOG.get = async (key) => (key.endsWith(":gone00") ? null : originalGet(key));
+    const result = await handleWorklogList({ from: "2026-12-10", to: "2026-12-10" }, env);
+    expect(result.status).toBe(200);
+    expect(result.body.rows).toHaveLength(1);
+    expect(result.body.rows[0].ts).toBe(Date.UTC(2026, 11, 10, 9, 0));
+    expect(goodKey).toMatch(KEY_RE);
+  });
+
+  it("returns 503 when the WORKLOG binding is missing", async () => {
+    const result = await handleWorklogList({ from: "2026-12-10", to: "2026-12-10" }, {});
+    expect(result.status).toBe(503);
+  });
+});
+
+describe("handleWorklogNote", () => {
+  it("writes kind note with user falling back to the owner login, same key scheme and TTL", async () => {
+    const env = makeEnv();
+    const before = Date.now();
+    const result = await handleWorklogNote({ text: "Reviewed MPL journals 已審閱分錄" }, env, "anthony");
+    expect(result).toEqual({ status: 200, body: { ok: true } });
+    expect(env.WORKLOG.put).toHaveBeenCalledTimes(1);
+    const [key, value, options] = env.WORKLOG.put.mock.calls[0];
+    expect(key).toMatch(KEY_RE);
+    expect(options).toEqual({ expirationTtl: 15552000 });
+    const record = JSON.parse(value);
+    expect(record.kind).toBe("note");
+    expect(record.user).toBe("anthony");
+    expect(record.detail).toBe("Reviewed MPL journals 已審閱分錄");
+    expect(record.ts).toBeGreaterThanOrEqual(before);
+    expect(record.ts).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("prefers payload.user over the owner login and stores an explicit allowlisted system", async () => {
+    const env = makeEnv();
+    const result = await handleWorklogNote({ text: "hi", user: "Steven", system: "gpl" }, env, "anthony");
+    expect(result.status).toBe(200);
+    const record = JSON.parse(env.WORKLOG.put.mock.calls[0][1]);
+    expect(record.user).toBe("Steven");
+    expect(record.system).toBe("gpl");
+  });
+
+  it("rejects a system outside the five-system allowlist with 400 and no KV write", async () => {
+    const env = makeEnv();
+    for (const system of ["sal", "mings", "hack"]) {
+      const result = await handleWorklogNote({ text: "hi", system }, env, "anthony");
+      expect(result.status).toBe(400);
+    }
+    expect(env.WORKLOG.put).not.toHaveBeenCalled();
+  });
+
+  it("rejects a 501-char text with 400 and no KV write; accepts exactly 500", async () => {
+    const env = makeEnv();
+    const tooLong = await handleWorklogNote({ text: "x".repeat(501) }, env, "anthony");
+    expect(tooLong.status).toBe(400);
+    expect(env.WORKLOG.put).not.toHaveBeenCalled();
+    const atLimit = await handleWorklogNote({ text: "x".repeat(500) }, env, "anthony");
+    expect(atLimit.status).toBe(200);
+  });
+
+  it("rejects missing, empty or non-string text with 400", async () => {
+    const env = makeEnv();
+    for (const text of [undefined, null, "", 42, {}]) {
+      expect((await handleWorklogNote({ text }, env, "anthony")).status).toBe(400);
+    }
+    expect(env.WORKLOG.put).not.toHaveBeenCalled();
+  });
+
+  it("rejects an over-long user with 400 and no KV write", async () => {
+    const env = makeEnv();
+    const result = await handleWorklogNote({ text: "hi", user: "x".repeat(65) }, env, "anthony");
+    expect(result.status).toBe(400);
+    expect(env.WORKLOG.put).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 when the WORKLOG binding is missing", async () => {
+    const result = await handleWorklogNote({ text: "hi" }, {}, "anthony");
+    expect(result.status).toBe(503);
+  });
+
+  it("returns 502 when the KV write fails", async () => {
+    const env = makeEnv();
+    env.WORKLOG.put = vi.fn(async () => { throw new Error("KV down"); });
+    const result = await handleWorklogNote({ text: "hi" }, env, "anthony");
+    expect(result.status).toBe(502);
+  });
+
+  it("a written note shows up in today's list", async () => {
+    const env = makeEnv();
+    await handleWorklogNote({ text: "owner note 備註" }, env, "anthony");
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    const today = `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
+    const result = await handleWorklogList({ from: today, to: today, kind: "note" }, env);
+    expect(result.status).toBe(200);
+    expect(result.body.rows).toHaveLength(1);
+    expect(result.body.rows[0].detail).toBe("owner note 備註");
+    expect(result.body.rows[0].user).toBe("anthony");
   });
 });

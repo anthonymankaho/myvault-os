@@ -1,8 +1,8 @@
 // Work Log 工作日誌 (Anthony, 2026-12-17) — central owner-only activity log for
-// the five MEYER systems. This module holds the per-session HMAC log token and
-// the `worklog-event` action; list/note handlers and the capture bootstrap are
-// appended by later tasks. Events are metadata only (who/when/what kind/store
-// labels + byte sizes) — never store values.
+// the five MEYER systems. This module holds the per-session HMAC log token,
+// the `worklog-event` action and the owner-only list/note handlers; the capture
+// bootstrap is appended by a later task. Events are metadata only (who/when/
+// what kind/store labels + byte sizes) — never store values.
 //
 // Token: `system.issuedAtMs.nonce.sigHex`, HMAC-SHA256 over
 // `system.issuedAtMs.nonce` with the WORKLOG_SECRET Worker secret, TTL 12 h.
@@ -34,6 +34,11 @@ const CLOCK_SKEW_MS = 60 * 1000; // tolerate a minute of client/server drift
 const RETENTION_TTL_S = 15552000; // 180 days
 const USER_MAX = 64;
 const DETAIL_MAX = 300;
+const NOTE_MAX = 500;
+const LIST_DAY_CAP = 1000; // KV keys read per day; no cursor follow
+const LIST_ROW_CAP = 2000; // rows returned to the owner view
+const LIST_MAX_RANGE_DAYS = 366; // bound the day loop (retention is only 180 d)
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const encoder = new TextEncoder();
 
@@ -92,13 +97,19 @@ function rand6() {
   return out;
 }
 
+// `wl:{YYYYMMDD}:` — UTC day prefix for bounded range queries.
+function dayPrefix(ts) {
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, "0");
+  return `wl:${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}:`;
+}
+
 // `wl:{YYYYMMDD}:{HHmmssSSS}:{rand6}` — UTC day prefix for bounded range queries.
 function eventKey(ts) {
   const d = new Date(ts);
   const p = (n, w = 2) => String(n).padStart(w, "0");
-  const day = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}`;
   const time = `${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}${p(d.getUTCMilliseconds(), 3)}`;
-  return `wl:${day}:${time}:${rand6()}`;
+  return `${dayPrefix(ts)}${time}:${rand6()}`;
 }
 
 // Returns { status, body }; the router wraps it with the CORS JSON helpers.
@@ -137,6 +148,105 @@ export async function handleWorklogEvent(payload, env) {
     await env.WORKLOG.put(eventKey(ts), JSON.stringify(record), { expirationTtl: RETENTION_TTL_S });
   } catch {
     return { status: 502, body: { error: "Could not store the work log event. 未能儲存工作日誌事件。" } };
+  }
+  return { status: 200, body: { ok: true } };
+}
+
+// Strict YYYY-MM-DD -> UTC midnight ms, or null. Round-trips through Date.UTC
+// so impossible dates like 2026-02-30 are rejected rather than normalised.
+function parseUtcDay(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [y, m, d] = value.split("-").map(Number);
+  const ms = Date.UTC(y, m - 1, d);
+  const dt = new Date(ms);
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return ms;
+}
+
+// Owner-only (router adds origin allowlist + verifyOwner in Task 3).
+// Day-prefix range query: from/to are inclusive UTC days. Each day lists at
+// most 1000 keys (no cursor follow); days are walked newest-first so the
+// 2000-row cap keeps the most recent activity. `bytes` is optional on records.
+export async function handleWorklogList(payload, env) {
+  const fromMs = parseUtcDay(payload?.from);
+  const toMs = parseUtcDay(payload?.to);
+  if (fromMs === null || toMs === null) {
+    return { status: 400, body: { error: "from/to must be valid YYYY-MM-DD dates. 起訖日期須為有效的 YYYY-MM-DD。" } };
+  }
+  if (fromMs > toMs) {
+    return { status: 400, body: { error: "from must not be after to. 起始日期不得晚於結束日期。" } };
+  }
+  if ((toMs - fromMs) / DAY_MS + 1 > LIST_MAX_RANGE_DAYS) {
+    return { status: 400, body: { error: `Date range must be at most ${LIST_MAX_RANGE_DAYS} days. 日期範圍最多 ${LIST_MAX_RANGE_DAYS} 天。` } };
+  }
+  if (!env.WORKLOG) {
+    return { status: 503, body: { error: "Work log storage is not activated yet. 工作日誌儲存尚未啟用。" } };
+  }
+  const system = typeof payload?.system === "string" && payload.system ? payload.system : null;
+  const user = typeof payload?.user === "string" && payload.user ? payload.user : null;
+  const kind = typeof payload?.kind === "string" && payload.kind ? payload.kind : null;
+  const rows = [];
+  // Newest day first: every row of a later day outranks any row of an earlier
+  // day (the key day is the UTC day of ts), so stopping at the cap is safe.
+  for (let day = toMs; day >= fromMs; day -= DAY_MS) {
+    let listed;
+    try {
+      listed = await env.WORKLOG.list({ prefix: dayPrefix(day), limit: LIST_DAY_CAP });
+    } catch {
+      return { status: 502, body: { error: "Could not read the work log. 未能讀取工作日誌。" } };
+    }
+    const keys = (listed?.keys ?? []).slice(0, LIST_DAY_CAP);
+    const dayRows = (await Promise.all(keys.map(async (k) => {
+      try {
+        const raw = await env.WORKLOG.get(k.name);
+        if (typeof raw !== "string") return null; // expired between list and get
+        const record = JSON.parse(raw);
+        if (!record || typeof record.ts !== "number") return null;
+        if (system && record.system !== system) return null;
+        if (user && record.user !== user) return null;
+        if (kind && record.kind !== kind) return null;
+        return record;
+      } catch {
+        return null; // corrupt value: skip, never fail the whole list
+      }
+    }))).filter(Boolean);
+    dayRows.sort((a, b) => b.ts - a.ts);
+    rows.push(...dayRows);
+    if (rows.length >= LIST_ROW_CAP) break;
+  }
+  rows.sort((a, b) => b.ts - a.ts);
+  return { status: 200, body: { rows: rows.slice(0, LIST_ROW_CAP) } };
+}
+
+// Owner-only narrative note (router adds origin allowlist + verifyOwner in
+// Task 3). kind is always `note`; user defaults to the verified owner login;
+// system is optional ("" = general note) and must be in the five-system
+// allowlist when given. Same key scheme and 180-day TTL as events.
+export async function handleWorklogNote(payload, env, ownerLogin) {
+  const text = payload?.text;
+  if (typeof text !== "string" || text.length < 1 || text.length > NOTE_MAX) {
+    return { status: 400, body: { error: `Text must be 1-${NOTE_MAX} characters. 備註須為 1-${NOTE_MAX} 字元。` } };
+  }
+  const user = payload?.user || ownerLogin;
+  if (typeof user !== "string" || user.length < 1 || user.length > USER_MAX) {
+    return { status: 400, body: { error: `User must be 1-${USER_MAX} characters. 用戶名稱須為 1-${USER_MAX} 字元。` } };
+  }
+  let system = "";
+  if (payload?.system !== undefined && payload.system !== "") {
+    if (!WORKLOG_SYSTEMS.includes(payload.system)) {
+      return { status: 400, body: { error: "System is not in the work log allowlist. 系統不在工作日誌允許清單內。" } };
+    }
+    system = payload.system;
+  }
+  if (!env.WORKLOG) {
+    return { status: 503, body: { error: "Work log storage is not activated yet. 工作日誌儲存尚未啟用。" } };
+  }
+  const ts = Date.now();
+  const record = { ts, system, user, kind: "note", detail: text };
+  try {
+    await env.WORKLOG.put(eventKey(ts), JSON.stringify(record), { expirationTtl: RETENTION_TTL_S });
+  } catch {
+    return { status: 502, body: { error: "Could not store the work log note. 未能儲存工作日誌備註。" } };
   }
   return { status: 200, body: { ok: true } };
 }
