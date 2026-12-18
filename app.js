@@ -1058,7 +1058,7 @@ function renderGames() {
   warringStatesArea = wsArea;
   warringStatesFrame = wsFrame;
   viewContainer.querySelector("#launch-warring-states").addEventListener("click", () => {
-    wsFrame.src = "games/warring-states.html?v=ws-1";
+    wsFrame.src = "games/warring-states.html?v=ws-2";
     wsArea.hidden = false;
     wsArea.scrollIntoView({ behavior: "smooth", block: "start" });
   });
