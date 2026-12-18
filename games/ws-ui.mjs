@@ -27,6 +27,7 @@ const ui = {
   scenario: "changping", playerState: "qin", difficulty: "normal", officerPick: null, factionControllers: {},
   officerSort: { key: "lead", dir: -1 }, modal: null, battle: null, debate: null,
   fullscreen: false, hex: null,
+  mapZoom: 1, mapCenter: { x: 510, y: 290 },
 };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -447,6 +448,37 @@ function renderBaseMap(under = "") {
     </g>`;
 }
 
+function cityMarkerRadius(city) {
+  return city.tier === "capital" ? 9 : city.tier === "major" ? 7 : 5.5;
+}
+
+function cityGlyphMarkup(city, color) {
+  const scale = city.terrain === "pass"
+    ? city.tier === "major" ? 1.35 : 1.2
+    : city.tier === "capital" ? 1.5 : city.tier === "major" ? 1.32 : 1.18;
+  if (city.terrain === "pass") {
+    return `<g class="city-icon gate-icon" transform="translate(${city.x} ${city.y}) scale(${scale})" aria-hidden="true">
+      <path d="M-8 5V-1h-1.5v-3h3.5v2h2v-4h8v4h2v-2h3.5v3H8v6z" fill="#b9ad88" stroke="#201d17" stroke-width="1.1" stroke-linejoin="round"/>
+      <path d="M-5 -3v-3l5-3 5 3v3z" fill="#684b32" stroke="#201d17" stroke-width="1" stroke-linejoin="round"/>
+      <path d="M-7 -5h14M-4 -8h8" fill="none" stroke="#f0dfb2" stroke-width=".8"/>
+      <path d="M-2.4 5V2.5a2.4 2.4 0 0 1 4.8 0V5z" fill="#111814" stroke="#201d17" stroke-width=".6"/>
+      <path d="M-5 -6v-2l-3-1 3-.1v1.4M5 -6v-2l3-1-3-.1v1.4" fill="none" stroke="${color}" stroke-width="1.1" stroke-linejoin="round"/>
+      <path d="M-1 -8 0 -10 1 -8" fill="#d6c79f" stroke="#201d17" stroke-width=".6" stroke-linejoin="round"/>
+    </g>`;
+  }
+  const capitalRoof = city.tier === "capital"
+    ? `<path d="M-3.5 -6.1 0 -9.2 3.5 -6.1h-1.3L0 -7.7l-2.2 1.6z" fill="#c49b4d" stroke="#201d17" stroke-width=".7" stroke-linejoin="round"/>`
+    : "";
+  return `<g class="city-icon walled-city-icon" transform="translate(${city.x} ${city.y}) scale(${scale})" aria-hidden="true">
+    <path d="M-7 5V0h-1.5v-2h3v1.3h2V-3h7v2.3h2V-2h3v2H7v5z" fill="#c2b58d" stroke="#201d17" stroke-width="1" stroke-linejoin="round"/>
+    <path d="M-4 -1.6v-2.2L0 -7l4 3.2v2.2z" fill="#8a6843" stroke="#201d17" stroke-width=".9" stroke-linejoin="round"/>
+    <path d="M-6 -3.7 0 -7.5 6 -3.7H4.5L0 -6.3l-4.5 2.6z" fill="#684b32" stroke="#201d17" stroke-width=".8" stroke-linejoin="round"/>
+    ${capitalRoof}
+    <path d="M-1.5 5V2.4a1.5 1.5 0 0 1 3 0V5z" fill="#111814" stroke="#201d17" stroke-width=".55"/>
+    <path d="M4 -4.3v-2l3-.8-3-.1v1.3" fill="none" stroke="${color}" stroke-width="1.1" stroke-linejoin="round"/>
+  </g>`;
+}
+
 function cityLabelLayout(cities) {
   const placed = [];
   const labels = new Map();
@@ -454,7 +486,7 @@ function cityLabelLayout(cities) {
   const ordered = [...cities].sort((a, b) => priority(a) - priority(b) || a.id.localeCompare(b.id));
   const overlap = (a, b, pad = 2) => a.left < b.right + pad && a.right + pad > b.left && a.top < b.bottom + pad && a.bottom + pad > b.top;
   for (const city of ordered) {
-    const radius = city.tier === "capital" ? 9 : city.tier === "major" ? 7 : 5.5;
+    const radius = cityMarkerRadius(city);
     const width = Math.max(24, Array.from(city.name).length * 15 + 6);
     const directions = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
     const candidates = [];
@@ -468,7 +500,7 @@ function cityLabelLayout(cities) {
       if (box.left < 112 || box.right > 908 || box.top < 32 || box.bottom > 548) continue;
       const labelHits = placed.filter((other) => overlap(box, other.box)).length;
       const nodeHits = cities.filter((other) => other.id !== city.id).filter((other) => {
-        const otherRadius = other.tier === "capital" ? 11 : other.tier === "major" ? 9 : 7;
+        const otherRadius = cityMarkerRadius(other) + 2;
         const px = clamp(other.x, box.left, box.right);
         const py = clamp(other.y, box.top, box.bottom);
         const troopWidth = Math.max(12, String(fmt(other.troops)).length * 5.1);
@@ -537,14 +569,12 @@ function renderMap(s) {
   for (const c of active) {
     const color = stateColor(c.state);
     const sel = c.id === ui.selectedCity;
-    const r = c.tier === "capital" ? 9 : c.tier === "major" ? 7 : 5.5;
+    const r = cityMarkerRadius(c);
     const label = labelPositions.get(c.id) ?? { x: c.x, y: c.y - r - 5 };
     const labelOffset = Math.hypot(label.x - c.x, label.y - c.y) > r + 18;
     nodes += `<g class="city-node" data-city="${c.id}">
-      ${sel ? `<circle class="city-selection" cx="${c.x}" cy="${c.y}" r="${r + 7}" fill="none" stroke="#e6c65a" stroke-width="2"/>` : ""}
-      <circle class="dot" cx="${c.x}" cy="${c.y}" r="${r}" fill="${color}" stroke="#0c1210" stroke-width="2"/>
-      ${c.tier === "capital" ? `<circle cx="${c.x}" cy="${c.y}" r="${r - 3.5}" fill="#0c1210"/>` : ""}
-      ${c.terrain === "pass" ? `<g transform="translate(${c.x + r + 3},${c.y - 6})"><path d="M0,9 h12 v-6 h-2 v-2 h-2 v2 h-4 v-2 h-2 v2 h-2 z" fill="#e8dcc0" fill-opacity="0.9" stroke="#0c1210" stroke-width="0.8"/></g>` : ""}
+      ${sel ? `<circle class="city-selection" cx="${c.x}" cy="${c.y}" r="${Math.max(r + 7, c.terrain === "pass" ? 16 : 0)}" fill="none" stroke="#e6c65a" stroke-width="2"/>` : ""}
+      ${cityGlyphMarkup(c, color)}
       ${labelOffset ? `<path class="city-label-leader" d="M${c.x},${c.y} L${label.x},${label.y - 4}"/>` : ""}
       <text class="city-label" x="${label.x}" y="${label.y}" text-anchor="middle">${esc(c.name)}</text>
       <text class="city-troops" x="${c.x}" y="${c.y + r + 11}" text-anchor="middle">${fmt(c.troops)}</text>
@@ -561,14 +591,63 @@ function renderMap(s) {
   }
   const legend = Object.keys(byState).map((k) => `<span class="legend-chip" data-legend="${k}" style="color:${stateColor(k)};border-color:${stateColor(k)}66">${stateName(k)}</span>`).join("")
     + `<span class="legend-chip" style="color:#93a383;border-color:#93a38366;cursor:default">山地</span><span class="legend-chip" style="color:#5a8aaa;border-color:#5a8aaa66;cursor:default">河流</span><span class="legend-chip" style="color:#e8dcc0;border-color:#e8dcc066;cursor:default">道路</span><span class="legend-chip" style="color:#4a7a4a;border-color:#4a7a4a66;cursor:default">林地</span><span class="legend-chip" style="color:#e8dcc0;border-color:#e8dcc066;cursor:default">關隘</span>`;
-  return `<svg viewBox="110 30 800 520" preserveAspectRatio="xMidYMid meet" aria-label="戰國地圖">
+  const viewWidth = 800 / ui.mapZoom, viewHeight = 520 / ui.mapZoom;
+  const viewX = ui.mapCenter.x - viewWidth / 2, viewY = ui.mapCenter.y - viewHeight / 2;
+  return `<svg class="${ui.mapZoom > 1 ? "is-zoomed" : ""}" viewBox="${viewX.toFixed(2)} ${viewY.toFixed(2)} ${viewWidth.toFixed(2)} ${viewHeight.toFixed(2)}" preserveAspectRatio="xMidYMid meet" aria-label="戰國地圖" role="application" tabindex="0">
     <defs><clipPath id="ws-land"><path d="${LAND}"/></clipPath></defs>
-    <rect x="110" y="30" width="800" height="520" fill="transparent"/>
+    <rect x="110" y="30" width="800" height="520" fill="transparent" pointer-events="all"/>
     ${renderBaseMap(territories)}${edges}${nodes}${armies}
-  </svg><div class="map-legend">${legend}</div>`;
+  </svg><div class="map-zoom" role="group" aria-label="地圖縮放">
+    <button class="btn btn-sm" data-map-zoom="in" aria-label="放大地圖" title="放大">＋</button>
+    <button class="btn btn-sm" data-map-zoom="out" aria-label="縮小地圖" title="縮小">−</button>
+    <button class="btn btn-sm" data-map-zoom="reset" aria-label="重設地圖視野" title="重設視野">重設</button>
+    <span class="map-zoom-hint">放大後拖曳地圖</span>
+  </div><div class="map-legend">${legend}</div>`;
 }
 
 function wireMap() {
+  const map = app.querySelector(".map-wrap svg");
+  app.querySelectorAll("[data-map-zoom]").forEach((button) => button.addEventListener("click", () => {
+    if (button.dataset.mapZoom === "reset") {
+      ui.mapZoom = 1; ui.mapCenter = { x: 510, y: 290 };
+    } else {
+      ui.mapZoom = clamp(ui.mapZoom * (button.dataset.mapZoom === "in" ? 1.25 : 0.8), 1, 2.5);
+    }
+    render();
+  }));
+  if (map) {
+    let drag = null;
+    map.addEventListener("pointerdown", (event) => {
+      if (event.target.closest?.(".city-node") || ui.mapZoom <= 1) return;
+      const rect = map.getBoundingClientRect();
+      const [, , width, height] = map.viewBox.baseVal;
+      const scale = Math.min(rect.width / width, rect.height / height);
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, center: { ...ui.mapCenter }, width, height, scale };
+      map.setPointerCapture(event.pointerId);
+      map.classList.add("is-panning");
+    });
+    map.addEventListener("pointermove", (event) => {
+      if (!drag || drag.id !== event.pointerId) return;
+      const dx = (event.clientX - drag.x) / drag.scale;
+      const dy = (event.clientY - drag.y) / drag.scale;
+      const width = 800 / ui.mapZoom, height = 520 / ui.mapZoom;
+      ui.mapCenter = {
+        x: clamp(drag.center.x - dx, 110 + width / 2, 910 - width / 2),
+        y: clamp(drag.center.y - dy, 30 + height / 2, 550 - height / 2),
+      };
+      map.setAttribute("viewBox", `${ui.mapCenter.x - width / 2} ${ui.mapCenter.y - height / 2} ${width} ${height}`);
+    });
+    const stopPan = (event) => {
+      if (!drag || drag.id !== event.pointerId) return;
+      drag = null; map.classList.remove("is-panning");
+    };
+    map.addEventListener("pointerup", stopPan);
+    map.addEventListener("pointercancel", stopPan);
+    map.addEventListener("keydown", (event) => {
+      if (event.key === "+" || event.key === "=") app.querySelector('[data-map-zoom="in"]')?.click();
+      if (event.key === "-") app.querySelector('[data-map-zoom="out"]')?.click();
+    });
+  }
   app.querySelectorAll(".city-node").forEach((g) => {
     g.setAttribute("tabindex", "0");
     g.setAttribute("role", "button");
