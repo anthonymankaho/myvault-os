@@ -36,6 +36,7 @@ const USER_MAX = 64;
 const DETAIL_MAX = 300;
 const NOTE_MAX = 500;
 const LIST_DAY_CAP = 1000; // KV keys read per day; no cursor follow
+const LIST_BULK_CAP = 100; // KV bulk get accepts at most 100 keys per call
 const LIST_ROW_CAP = 2000; // rows returned to the owner view
 const LIST_MAX_RANGE_DAYS = 366; // bound the day loop (retention is only 180 d)
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -165,8 +166,10 @@ function parseUtcDay(value) {
 
 // Owner-only (router adds origin allowlist + verifyOwner in Task 3).
 // Day-prefix range query: from/to are inclusive UTC days. Each day lists at
-// most 1000 keys (no cursor follow); days are walked newest-first so the
-// 2000-row cap keeps the most recent activity. `bytes` is optional on records.
+// most 1000 keys (no cursor follow) and reads them with bulk gets of at most
+// 100 keys per call (one subrequest per batch, not per key); days are walked
+// newest-first so the 2000-row cap keeps the most recent activity.
+// `bytes` is optional on records.
 export async function handleWorklogList(payload, env) {
   const fromMs = parseUtcDay(payload?.from);
   const toMs = parseUtcDay(payload?.to);
@@ -195,21 +198,33 @@ export async function handleWorklogList(payload, env) {
     } catch {
       return { status: 502, body: { error: "Could not read the work log. 未能讀取工作日誌。" } };
     }
-    const keys = (listed?.keys ?? []).slice(0, LIST_DAY_CAP);
-    const dayRows = (await Promise.all(keys.map(async (k) => {
+    const keys = (listed?.keys ?? []).slice(0, LIST_DAY_CAP).map((k) => k.name);
+    const dayRows = [];
+    // Bulk get(keys[]) returns a Map of key -> string|null; chunking at 100
+    // keeps dense days under the Workers per-request subrequest limits.
+    for (let i = 0; i < keys.length; i += LIST_BULK_CAP) {
+      const batch = keys.slice(i, i + LIST_BULK_CAP);
+      let values;
       try {
-        const raw = await env.WORKLOG.get(k.name);
-        if (typeof raw !== "string") return null; // expired between list and get
-        const record = JSON.parse(raw);
-        if (!record || typeof record.ts !== "number") return null;
-        if (system && record.system !== system) return null;
-        if (user && record.user !== user) return null;
-        if (kind && record.kind !== kind) return null;
-        return record;
+        values = await env.WORKLOG.get(batch);
       } catch {
-        return null; // corrupt value: skip, never fail the whole list
+        continue; // read failure: skip the batch, never fail the whole list
       }
-    }))).filter(Boolean);
+      for (const name of batch) {
+        try {
+          const raw = values.get(name);
+          if (typeof raw !== "string") continue; // expired between list and get
+          const record = JSON.parse(raw);
+          if (!record || typeof record.ts !== "number") continue;
+          if (system && record.system !== system) continue;
+          if (user && record.user !== user) continue;
+          if (kind && record.kind !== kind) continue;
+          dayRows.push(record);
+        } catch {
+          // corrupt value: skip, never fail the whole list
+        }
+      }
+    }
     dayRows.sort((a, b) => b.ts - a.ts);
     rows.push(...dayRows);
     if (rows.length >= LIST_ROW_CAP) break;

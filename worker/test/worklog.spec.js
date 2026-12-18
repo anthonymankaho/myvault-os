@@ -22,7 +22,13 @@ function makeEnv({ secret = SECRET } = {}) {
     WORKLOG_SECRET: secret,
     WORKLOG: {
       put: vi.fn(async (key, value, options) => { store.set(key, { value, options }); }),
-      get: async (key) => (store.has(key) ? store.get(key).value : null),
+      // Supports both single get(string) and bulk get(keys[]) -> Map (KV contract).
+      get: async (key) => {
+        if (Array.isArray(key)) {
+          return new Map(key.map((k) => [k, store.has(k) ? store.get(k).value : null]));
+        }
+        return store.has(key) ? store.get(key).value : null;
+      },
       list: async ({ prefix } = {}) => ({
         keys: [...store.keys()].filter((k) => !prefix || k.startsWith(prefix)).map((name) => ({ name })),
         list_complete: true
@@ -282,7 +288,11 @@ function makeBulkEnv(days, { listComplete = true } = {}) {
     WORKLOG_SECRET: SECRET,
     WORKLOG: {
       put: vi.fn(async () => {}),
-      get: vi.fn(async (name) => values.get(name) ?? null),
+      // Single get(string) and bulk get(keys[]) -> Map, like the real binding.
+      get: vi.fn(async (name) => {
+        if (Array.isArray(name)) return new Map(name.map((k) => [k, values.get(k) ?? null]));
+        return values.get(name) ?? null;
+      }),
       list: vi.fn(async ({ prefix }) => ({
         keys: keysByPrefix.get(prefix) ?? [],
         list_complete: listComplete,
@@ -365,7 +375,37 @@ describe("handleWorklogList", () => {
     expect(result.body.rows).toHaveLength(1000);
     expect(env.WORKLOG.list).toHaveBeenCalledTimes(1);
     expect(env.WORKLOG.list).toHaveBeenCalledWith({ prefix: "wl:20261210:", limit: 1000 });
-    expect(env.WORKLOG.get).toHaveBeenCalledTimes(1000);
+    // 1000 keys read as ceil(1000/100) = 10 bulk gets, each an array of <= 100 keys.
+    expect(env.WORKLOG.get).toHaveBeenCalledTimes(10);
+    for (const [arg] of env.WORKLOG.get.mock.calls) {
+      expect(Array.isArray(arg)).toBe(true);
+      expect(arg.length).toBeLessThanOrEqual(100);
+    }
+  });
+
+  it("reads a dense range with bulk gets bounded by ceil(keys/100)+days, still merging/sorting/filtering", async () => {
+    const env = makeBulkEnv({ "20261210": 90, "20261211": 90, "20261212": 70 });
+    const result = await handleWorklogList({ from: "2026-12-10", to: "2026-12-12" }, env);
+    expect(result.status).toBe(200);
+    const rows = result.body.rows;
+    expect(rows).toHaveLength(250);
+    // Merged across the three days and sorted ts desc.
+    expect(rows[0].ts).toBe(Date.UTC(2026, 11, 12) + 69);
+    expect(rows[rows.length - 1].ts).toBe(Date.UTC(2026, 11, 10));
+    for (let i = 1; i < rows.length; i++) expect(rows[i - 1].ts).toBeGreaterThanOrEqual(rows[i].ts);
+    expect(env.WORKLOG.list).toHaveBeenCalledTimes(3);
+    // Bulk batching actually happens: per-key reads would be 250 get calls.
+    const bound = Math.ceil(250 / 100) + 3;
+    expect(env.WORKLOG.get.mock.calls.length).toBeLessThanOrEqual(bound);
+    for (const [arg] of env.WORKLOG.get.mock.calls) {
+      expect(Array.isArray(arg)).toBe(true);
+      expect(arg.length).toBeLessThanOrEqual(100);
+    }
+    // Filters still apply on the bulk-read path.
+    const bySystem = await handleWorklogList({ from: "2026-12-10", to: "2026-12-12", system: "gpl" }, env);
+    expect(bySystem.body.rows).toHaveLength(0);
+    const combined = await handleWorklogList({ from: "2026-12-10", to: "2026-12-12", system: "mpl", user: "Ada", kind: "save" }, env);
+    expect(combined.body.rows).toHaveLength(250);
   });
 
   it("caps total rows at 2000 across days, keeping the newest", async () => {
@@ -386,7 +426,14 @@ describe("handleWorklogList", () => {
     await env.WORKLOG.put("wl:20261210:100000000:gone00", JSON.stringify({ ts: 1 }), { expirationTtl: 15552000 });
     await env.WORKLOG.put("wl:20261210:110000000:bad000", "not json", { expirationTtl: 15552000 });
     const originalGet = env.WORKLOG.get;
-    env.WORKLOG.get = async (key) => (key.endsWith(":gone00") ? null : originalGet(key));
+    env.WORKLOG.get = async (key) => {
+      if (Array.isArray(key)) {
+        const values = await originalGet(key);
+        for (const k of key) if (k.endsWith(":gone00")) values.set(k, null);
+        return values;
+      }
+      return key.endsWith(":gone00") ? null : originalGet(key);
+    };
     const result = await handleWorklogList({ from: "2026-12-10", to: "2026-12-10" }, env);
     expect(result.status).toBe(200);
     expect(result.body.rows).toHaveLength(1);
