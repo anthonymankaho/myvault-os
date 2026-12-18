@@ -197,7 +197,7 @@ describe('Qwen API', () => {
 		expect(options.body).not.toContain(TOKEN);
 		expect(options.body).not.toContain('do-not-send');
 		const body = JSON.parse(options.body);
-		expect(body.model).toBe('qwen-plus');
+		expect(body.model).toBe('qwen3.8-flash');
 		expect(body.response_format).toEqual({ type: 'json_object' });
 		expect(body.messages[0].content).toContain('untrusted reference DATA');
 		expect(body.messages.at(-1).role).toBe('user');
