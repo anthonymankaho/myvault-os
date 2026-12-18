@@ -4,6 +4,7 @@ import { handleMcp } from "./mcp.js";
 import { handleOAuth } from "./oauth.js";
 import { handleAiGroup } from "./ai-group.js";
 import { handleGrokRewrite } from "./grok-rewrite.js";
+import { handleGameAI, GameAIError } from "./game-ai.js";
 import { handleTeamPasswordRecovery, handleSetPersonalPassword, handleTeamRoster } from "./team-recovery.js";
 import { handleSendTeamCredentials } from "./team-credentials.js";
 import {
@@ -568,6 +569,29 @@ export default {
     const payload = body.payload ?? {};
 
     switch (body.action) {
+      case "game-ai": {
+        if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
+        try {
+          const reply = await handleGameAI(payload, request.headers.get("Authorization"), env);
+          return new Response(JSON.stringify(reply), {
+            headers: { ...corsHeaders(origin), "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+          });
+        } catch (error) {
+          const known = error instanceof GameAIError;
+          return new Response(JSON.stringify({
+            error: known ? error.message : "Faction AI is temporarily unavailable.",
+            code: known ? error.code : "GAME_AI_UNAVAILABLE",
+          }), {
+            status: known ? error.status : 503,
+            headers: {
+              ...corsHeaders(origin),
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "no-store",
+              ...(known && error.retryAfter ? { "Retry-After": String(error.retryAfter) } : {}),
+            },
+          });
+        }
+      }
       case "grok-rewrite": {
         if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
         try {

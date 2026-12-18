@@ -18,12 +18,13 @@ import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSo
 import { checkBattleEvents } from "./ws-events.mjs";
 import { SaveManager, localStorageAdapter } from "./ws-save.mjs";
 import { formatNumber, yearLabel, MONTH_LABELS, SEASON_OF_MONTH, SEASON_LABELS, clamp } from "./ws-util.mjs";
+import { requestModelObjectives } from "./ws-model-ai.mjs";
 
 const app = document.getElementById("app");
 const saves = new SaveManager(localStorageAdapter());
 const ui = {
   screen: "title", state: null, selectedCity: null, tab: "city",
-  scenario: "changping", playerState: "qin", difficulty: "normal", officerPick: null,
+  scenario: "changping", playerState: "qin", difficulty: "normal", officerPick: null, factionControllers: {},
   officerSort: { key: "lead", dir: -1 }, modal: null, battle: null, debate: null,
   fullscreen: false, hex: null,
 };
@@ -103,6 +104,14 @@ function render() {
 // ---- Title / new game ----
 function renderTitle() {
   const sc = SCENARIO_BY_ID[ui.scenario];
+  if (!sc.states.includes(ui.playerState)) ui.playerState = sc.states[0];
+  for (const key of sc.states) {
+    if (!ui.factionControllers[key]) ui.factionControllers[key] = key === ui.playerState ? "player" : "local";
+  }
+  for (const key of sc.states) {
+    if (key !== ui.playerState && ui.factionControllers[key] === "player") ui.factionControllers[key] = "local";
+  }
+  ui.factionControllers[ui.playerState] = "player";
   const autoMeta = saves.list().find((s) => s.slot === "auto")?.meta;
   app.innerHTML = `
     <div class="title-screen">
@@ -125,15 +134,12 @@ function renderTitle() {
           <div class="intro-box">${esc(sc.intro)}</div>
         </div>
         <div class="setup-section">
-          <h3>二・擇國 Select State</h3>
-          <div class="state-grid">
-            ${sc.states.map((k) => `
-              <button class="state-card ${k === ui.playerState ? "sel" : ""}" data-state="${k}" style="color:${stateColor(k)}">
-                <div class="seal">${stateName(k)}</div>
-                <div class="nm">${esc(STATES[k].en)}</div>
-              </button>`).join("")}
+          <h3>二・設定各國控制者 Faction Controllers</h3>
+          <div class="faction-controller-list">
+            ${sc.states.map((key) => `<label class="faction-controller-row" style="--faction:${stateColor(key)}"><span class="faction-controller-name">${esc(stateName(key))}</span><select data-faction-controller="${key}" aria-label="${esc(stateName(key))} 控制者"><option value="player" ${ui.factionControllers[key] === "player" ? "selected" : ""}>玩家 Player</option><option value="local" ${ui.factionControllers[key] === "local" ? "selected" : ""}>本機策略 AI</option><option value="deepseek-flash" ${ui.factionControllers[key] === "deepseek-flash" ? "selected" : ""}>DeepSeek Flash</option><option value="deepseek-v4-pro" ${ui.factionControllers[key] === "deepseek-v4-pro" ? "selected" : ""}>DeepSeek V4 Pro</option></select></label>`).join("")}
           </div>
-          <div class="hint" style="margin-top:10px">${esc(STATES[ui.playerState]?.desc ?? "")}</div>
+          <div class="hint" style="margin-top:10px">只選一國為玩家，其餘各國可獨立選策略 AI 或 DeepSeek 模型。DeepSeek 每回合先選擇該國策略方向，再由遊戲規則執行安全、合法的行動；API Key 保存在 Worker，不放入遊戲或存檔。每個 DeepSeek 勢力每回合各呼叫一次；若其中一國連線失敗，本回合不會推進，但已成功的 API 呼叫仍可能計費。</div>
+          <div class="hint" style="margin-top:6px">玩家勢力：${esc(STATES[ui.playerState]?.desc ?? "")}</div>
         </div>
         <div class="setup-section">
           <h3>三・擇武將 Select Officer（仕官視角：你扮一名武將，主公之國由AI運行）</h3>
@@ -158,13 +164,30 @@ function renderTitle() {
     ui.scenario = b.dataset.scenario;
     const s = SCENARIO_BY_ID[ui.scenario];
     if (!s.states.includes(ui.playerState)) ui.playerState = s.states[0];
+    ui.factionControllers = Object.fromEntries(s.states.map((key) => [key, key === ui.playerState ? "player" : "local"]));
+    ui.officerPick = null;
     render();
   }));
-  app.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => { ui.playerState = b.dataset.state; ui.officerPick = null; render(); }));
+  app.querySelectorAll("[data-faction-controller]").forEach((select) => select.addEventListener("change", () => {
+    const key = select.dataset.factionController;
+    const value = select.value;
+    if (value === "player") {
+      if (ui.playerState !== key) ui.factionControllers[ui.playerState] = "local";
+      ui.playerState = key;
+      ui.officerPick = null;
+    } else if (key === ui.playerState) {
+      toast("請至少保留一個玩家勢力。");
+      render();
+      return;
+    }
+    ui.factionControllers[key] = value;
+    render();
+  }));
   app.querySelectorAll("[data-diff]").forEach((b) => b.addEventListener("click", () => { ui.difficulty = b.dataset.diff; render(); }));
   app.querySelector("#off-pick")?.addEventListener("change", (e) => { ui.officerPick = e.target.value; });
   app.querySelector("#start-game").addEventListener("click", () => {
     ui.state = createGame(ui.scenario, ui.playerState, ui.difficulty, undefined, ui.officerPick ?? undefined);
+    ui.state.factionControllers = { ...ui.factionControllers };
     ui.selectedCity = citiesOf(ui.state, ui.playerState).find((c) => c.tier === "capital")?.id ?? citiesOf(ui.state, ui.playerState)[0]?.id;
     ui.screen = "game"; ui.tab = "city";
     saves.autosave(ui.state);
@@ -1581,22 +1604,40 @@ function advancePendingBattles() {
   showTurnReport();
 }
 
-function doEndTurn() {
+async function doEndTurn() {
+  if (ui.aiTurnBusy) return;
+  ui.aiTurnBusy = true;
+  app.inert = true;
+  app.setAttribute("aria-busy", "true");
   const s = ui.state;
   beep(440, 0.1);
   const before = { gold: stateTotals(s, s.playerState).gold, food: stateTotals(s, s.playerState).food };
-  const report = endTurn(s);
-  ui.lastReport = { ...report, before };
-  if (s.pendingBattles.length) {
-    ui.battle = s.pendingBattles.shift();
-    ui.hex = createHexBattle(s, ui.battle);
-    renderBattleModal();
-  } else {
-    startPlayerPhase(s);
-    saves.autosave(s);
-    if (s.outcome) { ui.screen = "outcome"; render(); return; }
-    render();
-    showTurnReport();
+  try {
+    if (Object.entries(s.factionControllers ?? {}).some(([key, model]) => key !== s.playerState && typeof model === "string" && model.startsWith("deepseek-")))
+      toast("正在等候 DeepSeek 為各勢力選定本回合策略…");
+    const aiObjectives = await requestModelObjectives(s);
+    const report = endTurn(s, { aiObjectives });
+    report.aiActions.push(...Object.entries(aiObjectives).map(([key, objective]) => `DeepSeek・${stateName(key)}：本回合採取${({ develop: "發展", defend: "防守", expand: "擴張", diplomacy: "外交" })[objective]}方略`));
+    ui.lastReport = { ...report, before };
+    app.inert = false;
+    app.removeAttribute("aria-busy");
+    if (s.pendingBattles.length) {
+      ui.battle = s.pendingBattles.shift();
+      ui.hex = createHexBattle(s, ui.battle);
+      renderBattleModal();
+    } else {
+      startPlayerPhase(s);
+      saves.autosave(s);
+      if (s.outcome) { ui.screen = "outcome"; render(); return; }
+      render();
+      showTurnReport();
+    }
+  } catch (error) {
+    app.inert = false;
+    app.removeAttribute("aria-busy");
+    toast(error.message || "勢力 AI 連線失敗；今次回合未執行。");
+  } finally {
+    ui.aiTurnBusy = false;
   }
 }
 

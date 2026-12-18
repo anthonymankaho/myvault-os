@@ -949,13 +949,13 @@ function buildApi(state) {
 
 // End the player turn: AI → events → upkeep → time → arrivals/battles.
 // Returns pendingBattles for the UI to resolve interactively (player involved).
-export function endTurn(state) {
+export function endTurn(state, { aiObjectives = {} } = {}) {
   if (state.outcome) return { pendingBattles: [], outcome: state.outcome };
   const report = { aiActions: [], events: [], battles: [] };
 
   for (const key of Object.keys(state.states)) {
     if (!state.states[key].alive) continue;
-    const actions = runAiTurn(state, key, buildApi(state));
+    const actions = runAiTurn(state, key, buildApi(state), aiObjectives[key] ?? null);
     report.aiActions.push(...actions);
   }
   issueTasks(state);

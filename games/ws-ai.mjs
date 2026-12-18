@@ -134,13 +134,15 @@ function attackCandidates(state, key, ctx) {
   return out.sort((a, b) => b.score - a.score);
 }
 
-export function runAiTurn(state, key, api) {
+export function runAiTurn(state, key, api, objective = null) {
   const actions = [];
   const st = state.states[key];
   if (!st?.alive) return actions;
   const pers = personality(state, key);
   const diff = { easy: 0.8, normal: 1.0, hard: 1.25 }[state.difficulty] ?? 1;
-  const ctx = { pers, aggression: pers.aggression * diff, border: false, troopShort: false };
+  const ctx = { pers, aggression: pers.aggression * diff, border: false, troopShort: false, objective };
+  if (objective === "expand") ctx.aggression *= 1.2;
+  if (objective === "defend") ctx.aggression *= 0.78;
   const t = totals(state, key);
   ctx.troopShort = t.troops < t.cities * 18000;
 
@@ -191,7 +193,10 @@ export function runAiTurn(state, key, api) {
   }
 
   // 1) attacks (best first, limited per turn)
-  const attacks = attackCandidates(state, key, ctx);
+  const attacks = attackCandidates(state, key, ctx).map((attack) => ({
+    ...attack,
+    score: attack.score * (objective === "expand" ? 1.3 : objective === "defend" ? 0.7 : 1),
+  }));
   let attackCount = 0;
   for (const cand of attacks) {
     if (attackCount >= 2) break;
@@ -229,7 +234,13 @@ export function runAiTurn(state, key, api) {
         const low = officersOf(state, key).filter((o) => o.loyalty < 55 && o.id !== st.ruler).sort((a, b) => a.loyalty - b.loyalty)[0];
         if (low && city.gold > 5000) { api.reward(low.id, 3000); actions.push(`${st.name}：褒賞${low.name}`); officer.acted = true; continue; }
       }
-      const cands = candidates(state, key, city, officer, ctx).sort((a, b) => b.score - a.score);
+      const cands = candidates(state, key, city, officer, ctx).map((candidate) => {
+        if (objective === "develop" && candidate.type === "develop") candidate.score += 20;
+        if (objective === "defend" && candidate.type === "develop" && ["defense", "train", "relief"].includes(candidate.arg)) candidate.score += 32;
+        if (objective === "expand" && candidate.type === "develop" && candidate.arg === "recruit") candidate.score += 28;
+        if (objective === "diplomacy" && candidate.type === "search") candidate.score += 8;
+        return candidate;
+      }).sort((a, b) => b.score - a.score);
       const best = cands[0];
       if (!best || best.score < 12) { officer.acted = true; continue; }
       let res;
@@ -250,7 +261,7 @@ export function runAiTurn(state, key, api) {
   }
 
   // 4) diplomacy
-  const dip = aiDiplomacy(state, key, api);
+  const dip = aiDiplomacy(state, key, api, objective);
   actions.push(...dip);
 
   // 5) tax policy: high if gold-short and order healthy, else normal
@@ -261,7 +272,7 @@ export function runAiTurn(state, key, api) {
 }
 
 // Lightweight AI diplomacy (full engine in ws-diplomacy.mjs).
-function aiDiplomacy(state, key, api) {
+function aiDiplomacy(state, key, api, objective = null) {
   const actions = [];
   const st = state.states[key];
   const pers = personality(state, key);
@@ -275,8 +286,8 @@ function aiDiplomacy(state, key, api) {
   const strongest = threats[0];
   // improve relations with a non-hostile strong state, or gift to avoid war
   const target = threats.find((x) => x.rel < 20 && x.rel > -50) ?? strongest;
-  const giftChance = clamp(0.4 * pers.diplomacy, 0, 1);
-  const allianceChance = clamp(0.3 * pers.diplomacy, 0, 1);
+  const giftChance = clamp((objective === "diplomacy" ? 0.78 : objective === "expand" ? 0.12 : 0.4) * pers.diplomacy, 0, 1);
+  const allianceChance = clamp((objective === "diplomacy" ? 0.58 : objective === "expand" ? 0.08 : 0.3) * pers.diplomacy, 0, 1);
   if (target && chance(state, giftChance)) {
     const res = api.diplomacy("gift", key, target.s.key, dipOfficer.id, { amount: 3000 });
     if (res?.ok) { actions.push(`${st.name}：贈禮${target.s.name}`); dipOfficer.acted = true; }

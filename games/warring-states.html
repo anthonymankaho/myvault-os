@@ -53,6 +53,10 @@
       .scenario-card .nm { font-family: var(--serif); font-size: 19px; margin: 4px 0; color: var(--text); }
       .scenario-card .en { color: var(--faint); font-size: 11px; }
       .state-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 10px; }
+      .faction-controller-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+      .faction-controller-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line2); border-left: 3px solid var(--faction); border-radius: 8px; background: #101713; }
+      .faction-controller-name { color: var(--faction); font-weight: 700; white-space: nowrap; }
+      .faction-controller-row select { min-width: 145px; max-width: 65%; }
       .state-card { border: 1px solid var(--line2); border-radius: 10px; padding: 12px 8px; background: var(--ink2); cursor: pointer; text-align: center; transition: .15s; }
       .state-card:hover { transform: translateY(-2px); }
       .state-card.sel { box-shadow: 0 0 0 2px currentColor; }
