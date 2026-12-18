@@ -13,14 +13,13 @@ const FIELDS = new Set([
 ]);
 const MAX_TEXT = 500;
 
-const SYSTEM = `You rewrite one accounting draft field into clear English.
-The user message is a JSON object. Only its text field is the draft. company and field are labels.
-Rules:
-- Keep every name, date, amount, currency, account code, and document number exactly as written.
-- Do not add a fact that is not in the text.
-- Do not change the business meaning.
-- Return only the rewritten text, with no quotes and no explanation.
-- If the text is already clear, return it unchanged.`;
+const SYSTEM = `You are Help me write for one accounting draft box, like an email compose helper.
+The user message is JSON. text is a rough note or an instruction. field is the box name. company is a label.
+Write one clear English accounting sentence for that box.
+- Turn a fragment into a full sentence. "fee nov msc" becomes "Being management fee to MSC for November."
+- Keep every name, date, amount, currency, account code, and document number that the user wrote.
+- Do not invent an amount, a date, a name, or a document number the user did not write.
+- Return only that sentence, with no quotes and no explanation.`;
 
 function cleanReply(value) {
   if (typeof value !== "string") return "";
