@@ -318,6 +318,8 @@ return key;}
 function isDataKey(key){if(typeof key!=="string"||key.indexOf(CO)!==0)return false;
 if(key===SESSION_KEY||key===ACCOUNTS_KEY)return false;
 var suffix=key.slice(CO.length);
+// Intentionally broad: today's only seed key is hub_accounts_seed_v1_done;
+// any future *seed* migration flag should stay out of the log too.
 if(/seed/i.test(suffix))return false;
 if(suffix==="system_embedded_applied")return false;
 if(/(^|_)(ai|chat)(_|$)/i.test(suffix))return false;
@@ -388,6 +390,12 @@ try{var existing=localStorage.getItem(SESSION_KEY);
 if(existing){seenSession=true;lastUser=String(existing).slice(0,64);post("resume",lastUser,"");}}catch(e){}
 observeDocument(window);
 walkFrames(window);
+// Flush the pending 2 s window when the page goes away, so a save written
+// just before tab close is not lost. Same flush the timer uses; clearing the
+// timer first keeps it from posting a duplicate afterwards.
+function flushPending(){try{if(timer!==null)clearTimeout(timer);}catch(e){}flush();}
+try{if(typeof window.addEventListener==="function")window.addEventListener("pagehide",flushPending);}catch(e){}
+try{if(typeof document.addEventListener==="function")document.addEventListener("visibilitychange",function(){try{if(document.visibilityState==="hidden")flushPending();}catch(e){}});}catch(e){}
 }catch(e){}})();`;
   return `<script id="worklog-capture">${js}</script>`;
 }

@@ -609,6 +609,8 @@ function runBootstrap({ system = "gpl", token = "vm-test-token", session = null,
   const timers = [];
   let nextTimerId = 1;
   const observers = [];
+  const winEvents = {};
+  const docEvents = {};
   class MutationObserverMock {
     constructor(cb) { this.cb = cb; observers.push(this); }
     observe(target) { this.target = target; }
@@ -620,7 +622,13 @@ function runBootstrap({ system = "gpl", token = "vm-test-token", session = null,
     location: { origin: PAGES_ORIGIN },
     localStorage: top.localStorage,
     Storage: top.Storage,
-    document: { documentElement: {}, querySelectorAll: (sel) => (sel === "iframe" ? frames : []) },
+    document: {
+      documentElement: {},
+      visibilityState: "visible",
+      querySelectorAll: (sel) => (sel === "iframe" ? frames : []),
+      addEventListener: (ev, fn) => { (docEvents[ev] = docEvents[ev] || []).push(fn); }
+    },
+    addEventListener: (ev, fn) => { (winEvents[ev] = winEvents[ev] || []).push(fn); },
     MutationObserver: MutationObserverMock,
     setTimeout: (fn, delay) => { const id = nextTimerId++; timers.push({ id, fn, delay, cleared: false, fired: false }); return id; },
     clearTimeout: (id) => { const t = timers.find((x) => x.id === id); if (t) t.cleared = true; },
@@ -640,7 +648,9 @@ function runBootstrap({ system = "gpl", token = "vm-test-token", session = null,
   return {
     sandbox, posts, timers, observers, top, fetchMock: defaultFetch,
     flushTimers: () => { for (const t of timers) if (!t.cleared && !t.fired) { t.fired = true; t.fn(); } },
-    fireMutation: (records) => { for (const o of observers) o.cb(records); }
+    fireMutation: (records) => { for (const o of observers) o.cb(records); },
+    fireWindowEvent: (ev) => { for (const fn of winEvents[ev] || []) fn(); },
+    fireDocEvent: (ev) => { for (const fn of docEvents[ev] || []) fn(); }
   };
 }
 
@@ -841,6 +851,39 @@ describe("buildWorklogBootstrap (VM capture)", () => {
     expect(detail.length).toBeLessThanOrEqual(300);
     expect(detail.startsWith("Snapshot restore/import 還原／匯入")).toBe(true);
   });
+
+  it("flushes the pending coalescer immediately on pagehide (no lost save, no double post)", () => {
+    const { sandbox, posts, flushTimers, fireWindowEvent } = runBootstrap({ session: "Ada" });
+    sandbox.localStorage.setItem("gpl_acc_journal", "abc");
+    expect(posts).toHaveLength(1); // only the init resume; save still coalescing
+    fireWindowEvent("pagehide");
+    expect(posts).toHaveLength(2);
+    const save = payloadOf(posts[1]);
+    expect(save.kind).toBe("save");
+    expect(save.user).toBe("Ada");
+    expect(save.detail).toContain("Journal 日記帳");
+    expect(save.bytes).toBe(3);
+    flushTimers(); // the cancelled 2 s timer must not post a second save
+    expect(posts).toHaveLength(2);
+  });
+
+  it("pagehide with an empty pending window posts nothing", () => {
+    const { posts, fireWindowEvent } = runBootstrap({ session: "Ada" });
+    fireWindowEvent("pagehide");
+    expect(posts).toHaveLength(1); // resume only
+  });
+
+  it("flushes on visibilitychange to hidden, but not while still visible", () => {
+    const { sandbox, posts, fireDocEvent } = runBootstrap({ session: "Ada" });
+    sandbox.localStorage.setItem("gpl_acc_coa", "xy");
+    fireDocEvent("visibilitychange"); // visibilityState still "visible"
+    expect(posts).toHaveLength(1);
+    sandbox.document.visibilityState = "hidden";
+    fireDocEvent("visibilitychange");
+    expect(posts).toHaveLength(2);
+    expect(payloadOf(posts[1]).kind).toBe("save");
+    expect(payloadOf(posts[1]).bytes).toBe(2);
+  });
 });
 
 describe("worklog router + serve-time injection", () => {
@@ -895,6 +938,56 @@ describe("worklog router + serve-time injection", () => {
     const response = await worker.fetch(pagesRequest("accounting-system", { system: "mpl", code: "mpl-code" }), env);
     expect(response.status).toBe(200);
     expect(await response.text()).toBe(SYSTEM_HTML);
+  });
+
+  it("never mistakes <header> for <head>: headless HTML gets the prepend fallback", async () => {
+    const headless = '<!doctype html><html><body><header class="x">Title</header>app</body></html>';
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(headless, { status: 200 })));
+    const env = { ...makeEnv(), MPL_STANDALONE_CODE: "mpl-code", GH_REPO_READ_TOKEN: "server-pat" };
+    const response = await worker.fetch(pagesRequest("accounting-system", { system: "mpl", code: "mpl-code" }), env);
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html.indexOf(SCRIPT_OPEN)).toBe(0); // prepended, not spliced into <header>
+    expect(html.endsWith(headless)).toBe(true);
+  });
+
+  it("still serves 200 without the capture script when signLogToken throws (buffered-text fallback)", async () => {
+    // A Symbol secret is truthy (passes the injection gate) but TextEncoder
+    // .encode(Symbol) throws inside signLogToken — no test-only hook needed.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(SYSTEM_HTML, { status: 200 })));
+    const env = {
+      ...makeEnv({ secret: Symbol("broken-secret") }),
+      MPL_STANDALONE_CODE: "mpl-code",
+      GH_REPO_READ_TOKEN: "server-pat"
+    };
+    const response = await worker.fetch(pagesRequest("accounting-system", { system: "mpl", code: "mpl-code" }), env);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(SYSTEM_HTML); // byte-identical, no bootstrap
+    expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store, max-age=0");
+  });
+
+  it("re-fetches and serves 200 without the capture script when response.text() rejects", async () => {
+    const brokenBody = {
+      status: 200,
+      ok: true,
+      body: {}, // truthy so the handler takes the injection path
+      text: () => Promise.reject(new Error("stream broke"))
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(brokenBody)
+      .mockResolvedValueOnce(new Response(SYSTEM_HTML, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const env = { ...makeEnv(), MPL_STANDALONE_CODE: "mpl-code", GH_REPO_READ_TOKEN: "server-pat" };
+    const response = await worker.fetch(pagesRequest("accounting-system", { system: "mpl", code: "mpl-code" }), env);
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toBe(SYSTEM_HTML);
+    expect(html).not.toContain(SCRIPT_OPEN);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      "https://api.github.com/repos/anthonymankaho/MPL/contents/MPL_System.html?ref=main"
+    );
   });
 
   it("rejects worklog-event from a foreign or missing origin with 403", async () => {

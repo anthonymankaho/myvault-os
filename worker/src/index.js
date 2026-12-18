@@ -477,19 +477,40 @@ async function handleAccountingSystem(authorization, env, origin, systemKey, pay
     };
 
     // Work Log 工作日誌: the five MEYER systems get the capture bootstrap
-    // injected right after the opening <head> tag (same technique as the
-    // auditor portal's injectPortalBootstrap). SAL/MINGS stay on the untouched
-    // streaming path, and before WORKLOG_SECRET is configured nothing is
-    // injected either, so serving never depends on the log being live.
+    // spliced into the buffered HTML right after the opening <head> tag — the
+    // same insert-after-<head> string splice the auditor portal uses for its
+    // bootstrap. SAL/MINGS stay on the untouched streaming path, and before
+    // WORKLOG_SECRET is configured nothing is injected either. Any failure in
+    // the injection step falls back to the plain HTML, so serving never
+    // depends on the log being live.
     if (WORKLOG_SYSTEMS.includes(systemKey) && env.WORKLOG_SECRET) {
-      const token = await signLogToken(env, systemKey);
-      const html = await response.text();
-      const bootstrap = buildWorklogBootstrap(systemKey, token);
-      const head = /<head[^>]*>/i.exec(html);
-      const injected = head
-        ? html.slice(0, head.index + head[0].length) + bootstrap + html.slice(head.index + head[0].length)
-        : bootstrap + html;
-      return new Response(injected, { status: 200, headers });
+      let buffered = null;
+      try {
+        buffered = await response.text();
+        const token = await signLogToken(env, systemKey);
+        const bootstrap = buildWorklogBootstrap(systemKey, token);
+        // (\s[^>]*)? so <header> can never match — only <head> or <head …>.
+        const head = /<head(\s[^>]*)?>/i.exec(buffered);
+        const injected = head
+          ? buffered.slice(0, head.index + head[0].length) + bootstrap + buffered.slice(head.index + head[0].length)
+          : bootstrap + buffered;
+        return new Response(injected, { status: 200, headers });
+      } catch {
+        // Log failure must never take the system down: serve the plain HTML.
+        if (buffered !== null) return new Response(buffered, { status: 200, headers });
+        // text() itself failed, so the original body is spent — re-fetch and
+        // stream it untouched, exactly like the non-allowlist path.
+        const plain = await fetch(system.contentsUrl, {
+          headers: {
+            ...githubHeaders(repoAuthorization),
+            Accept: "application/vnd.github.raw+json"
+          }
+        });
+        if (!plain.ok || !plain.body) {
+          return errorResponse(`The private ${system.label} system could not be loaded.`, 502, origin);
+        }
+        return new Response(plain.body, { status: 200, headers });
+      }
     }
 
     return new Response(response.body, { status: 200, headers });
