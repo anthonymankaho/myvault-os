@@ -3,13 +3,14 @@ import worker from "../src/index.js";
 
 const ALLOWED_ORIGIN = "https://anthonymankaho.github.io";
 
-function makeRequest(payload, origin = ALLOWED_ORIGIN) {
+function makeRequest(payload, origin = ALLOWED_ORIGIN, action = "team-password-recovery", authorization) {
   const headers = { "Content-Type": "application/json" };
   if (origin) headers.Origin = origin;
+  if (authorization) headers.Authorization = authorization;
   return new Request("https://myvault-api.example/", {
     method: "POST",
     headers,
-    body: JSON.stringify({ action: "team-password-recovery", payload })
+    body: JSON.stringify({ action, payload })
   });
 }
 
@@ -37,6 +38,11 @@ function stubFetch({ gmailStatus = 200 } = {}) {
   const calls = { token: 0, send: [] };
   vi.stubGlobal("fetch", vi.fn(async (url, options) => {
     const target = String(url);
+    if (target === "https://api.github.com/user") {
+      const auth = options?.headers?.Authorization || "";
+      if (auth === "Bearer owner-token") return new Response(JSON.stringify({ login: "anthonymankaho" }), { status: 200 });
+      return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 });
+    }
     if (target.startsWith("https://oauth2.googleapis.com/token")) {
       calls.token += 1;
       return new Response(JSON.stringify({ access_token: "test-access-token" }), { status: 200 });
@@ -142,6 +148,52 @@ describe("team-password-recovery", () => {
     const ka = await worker.fetch(makeRequest({ system: "eic", username: "Katie" }), makeEnv());
     expect(ka.status).toBe(200);
     expect(decodeBase64url(calls.send[calls.send.length - 1].raw)).toContain("To: katiel@meyer-msc.com");
+  });
+
+  it("set-personal-password verifies the old password and stores an override", async () => {
+    stubFetch();
+    const env = makeEnv();
+    const wrong = await worker.fetch(makeRequest({ system: "eic", username: "Katie", oldPassword: "nope", newPassword: "x" }, undefined, "set-personal-password"), env);
+    expect(wrong.status).toBe(403);
+    const ok = await worker.fetch(makeRequest({ system: "eic", username: "Katie", oldPassword: "Katie", newPassword: "KatieNew1" }, undefined, "set-personal-password"), env);
+    expect(ok.status).toBe(200);
+    const again = await worker.fetch(makeRequest({ system: "eic", username: "Katie", oldPassword: "Katie", newPassword: "x" }, undefined, "set-personal-password"), env);
+    expect(again.status).toBe(403); // old password is now the override
+    const empty = await worker.fetch(makeRequest({ system: "eic", username: "Katie", oldPassword: "KatieNew1", newPassword: "" }, undefined, "set-personal-password"), env);
+    expect(empty.status).toBe(400);
+  });
+
+  it("recovery emails the overridden password", async () => {
+    const calls = stubFetch();
+    const env = makeEnv();
+    await worker.fetch(makeRequest({ system: "eic", username: "Katie", oldPassword: "Katie", newPassword: "KatieNew1" }, undefined, "set-personal-password"), env);
+    const res = await worker.fetch(makeRequest({ system: "eic", username: "Katie" }), env);
+    expect(res.status).toBe(200);
+    expect(decodeBase64url(calls.send[calls.send.length - 1].raw)).toContain("Your EIC System login password is: KatieNew1");
+  });
+
+  it("team-roster is owner-only and lists overrides", async () => {
+    stubFetch();
+    const env = makeEnv();
+    const denied = await worker.fetch(new Request("https://myvault-api.example/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ALLOWED_ORIGIN },
+      body: JSON.stringify({ action: "team-roster", payload: {} })
+    }), env);
+    expect(denied.status).toBe(401);
+    await worker.fetch(makeRequest({ system: "eic", username: "Katie", oldPassword: "Katie", newPassword: "KatieNew1" }, undefined, "set-personal-password"), env);
+    const res = await worker.fetch(new Request("https://myvault-api.example/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ALLOWED_ORIGIN, Authorization: "Bearer owner-token" },
+      body: JSON.stringify({ action: "team-roster", payload: {} })
+    }), env);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const katie = body.rows.find((r) => r.username === "Katie");
+    expect(katie.password).toBe("KatieNew1");
+    expect(katie.systems).toEqual(["eic"]);
+    expect(body.rows.find((r) => r.username === "Anthony").kind).toBe("master");
+    expect(body.rows.find((r) => r.username === "AUDITOR").access).toContain("Read-only");
   });
 
   it("gives one generic error for unknown usernames", async () => {

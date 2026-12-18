@@ -1366,6 +1366,18 @@ function renderAccounting() {
       ${codeConsole}
       ${signedIn ? "" : `<p class="accounting-auditor-note">Sign in as the owner to set or retrieve auditor codes. <span lang="zh-Hant">管理員登入後可在此設定或查閱審計員代碼。</span></p>`}
     </section>`;
+  const rosterPanel = signedIn
+    ? `
+    <section class="accounting-admin" aria-label="Team roster">
+      <div class="accounting-admin-head">
+        <p class="eyebrow">OWNER CONSOLE · 管理員</p>
+        <h2>Team roster 團隊名單</h2>
+        <p>Every built-in login across the five systems: name, current password, access and systems. A personal password change made in a browser applies there (and to recovery emails for team accounts). Accounts created in Access Control live in that browser only and are not listed here. <span lang="zh-Hant">五個系統所有內建登入：名稱、目前密碼、權限及系統。喺瀏覽器內嘅個人密碼更改只適用於該瀏覽器（團隊帳戶同時更新回收電郵）。喺 Access Control 建立嘅帳戶只存於該瀏覽器，不列於此。</span></p>
+      </div>
+      <div id="team-roster-rows"><p class="accounting-admin-msg">Loading… 載入中</p></div>
+      <div class="accounting-admin-form"><button class="button button-quiet" type="button" id="team-roster-refresh">Refresh 重新整理</button></div>
+    </section>`
+    : "";
   const uploadPanel = signedIn
     ? `
     <section class="accounting-upload" aria-label="Upload local company systems">
@@ -1409,6 +1421,7 @@ function renderAccounting() {
       </div>
       ${uploadPanel}
       ${auditorSection}
+      ${rosterPanel}
       <p class="game-library-note">Owner: sign in with GitHub — each system checks that your account can read its private repository, then loads directly. Auditors &amp; team: use the Auditor &amp; Team Portal above with the code set in the Owner Console, then sign in with your own credentials. Company data never sits on this public site, and nothing here changes your synced vault records. <span lang="zh-Hant">管理員：以 GitHub 登入後直接開啟。審計員及團隊：使用上方 Auditor &amp; Team Portal（審計員與團隊入口）及管理員設定的代碼，再以自己嘅憑證登入。公司數據從不存放於此公開網站，此頁亦不會改動已同步的 vault 記錄。</span></p>
     </section>`;
   const area = viewContainer.querySelector("#accounting-play-area");
@@ -1543,6 +1556,26 @@ function renderAccounting() {
         }
       });
     });
+  }
+
+  const rosterBox = viewContainer.querySelector("#team-roster-rows");
+  if (rosterBox) {
+    const cell = 'style="text-align:left;padding:6px 8px;border-top:1px solid rgba(148,163,184,.25)"';
+    const loadRoster = async () => {
+      rosterBox.innerHTML = '<p class="accounting-admin-msg">Loading… 載入中</p>';
+      try {
+        const result = await call("team-roster");
+        const rows = (result.rows || []).map((r) => {
+          const tag = r.kind === "master" ? " (master)" : r.kind === "auditor" ? " (auditor)" : " (team)";
+          return `<tr><td ${cell}><b>${escapeHtml(r.username)}</b>${tag}</td><td ${cell}><code>${escapeHtml(r.password)}</code></td><td ${cell}>${escapeHtml(r.access)}</td><td ${cell}>${r.systems.map((s) => escapeHtml(String(s).toUpperCase())).join(" · ")}</td></tr>`;
+        }).join("");
+        rosterBox.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th ${cell}>User name 用戶名</th><th ${cell}>Password 密碼</th><th ${cell}>Access modules 權限</th><th ${cell}>Systems 系統</th></tr></thead><tbody>${rows}</tbody></table>`;
+      } catch (error) {
+        rosterBox.innerHTML = `<p class="accounting-admin-msg" data-kind="error">${escapeHtml(error.message || "Could not load the roster. 無法載入名單。")}</p>`;
+      }
+    };
+    loadRoster();
+    viewContainer.querySelector("#team-roster-refresh").addEventListener("click", loadRoster);
   }
 
   const uploadRows = viewContainer.querySelectorAll("[data-upload-system]");

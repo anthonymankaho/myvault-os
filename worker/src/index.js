@@ -3,7 +3,7 @@ import { handleMomo } from "./momo.js";
 import { handleMcp } from "./mcp.js";
 import { handleOAuth } from "./oauth.js";
 import { handleAiGroup } from "./ai-group.js";
-import { handleTeamPasswordRecovery } from "./team-recovery.js";
+import { handleTeamPasswordRecovery, handleSetPersonalPassword, handleTeamRoster } from "./team-recovery.js";
 import { handleSendTeamCredentials } from "./team-credentials.js";
 
 const GITHUB_CONTENTS_URL =
@@ -565,6 +565,18 @@ export default {
       case "team-password-recovery": {
         if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
         const result = await handleTeamPasswordRecovery(payload, env);
+        return jsonResponse(result.body, result.status, origin);
+      }
+      case "set-personal-password": {
+        if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
+        const result = await handleSetPersonalPassword(payload, env);
+        return jsonResponse(result.body, result.status, origin);
+      }
+      case "team-roster": {
+        if (!origin || !ALLOWED_ORIGINS.has(origin)) return errorResponse("Origin is not allowed.", 403, origin);
+        const owner = await verifyOwner(request.headers.get("Authorization"), env);
+        if (!owner.ok) return errorResponse(owner.error, owner.status, origin);
+        const result = await handleTeamRoster(env);
         return jsonResponse(result.body, result.status, origin);
       }
       case "send-team-credentials": {

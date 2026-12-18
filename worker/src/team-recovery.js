@@ -150,6 +150,15 @@ export async function handleTeamPasswordRecovery(payload, env) {
   }
 
   const label = SYSTEM_LABELS[systemKey];
+  let effective = player.password;
+  if (env.QWEN_USAGE) {
+    try {
+      const ov = await env.QWEN_USAGE.get(`pw:${systemKey}:${username}`);
+      if (typeof ov === "string" && ov) effective = ov;
+    } catch {
+      // fall back to the registry password
+    }
+  }
   const message = [
     `From: MyVault OS <${FROM_ADDRESS}>`,
     `To: ${player.email}`,
@@ -158,9 +167,9 @@ export async function handleTeamPasswordRecovery(payload, env) {
     "",
     `Hi ${player.username},`,
     "",
-    `Your ${label} System login password is: ${player.password}`,
+    `Your ${label} System login password is: ${effective}`,
     "",
-    `你嘅 ${label} 系統登入密碼係：${player.password}`,
+    `你嘅 ${label} 系統登入密碼係：${effective}`,
     "",
     "If you did not request this, ignore this email. 如你沒有提出此要求，請忽略此電郵。",
     `— MyVault OS (sent automatically on behalf of ${FROM_ADDRESS})`
@@ -194,4 +203,74 @@ export async function handleTeamPasswordRecovery(payload, env) {
     }
   }
   return { status: 200, body: { ok: true, maskedEmail: maskEmail(player.email) } };
+}
+
+// Personal password change (2026-12-18): self-service, proven by the old password.
+// Stores a KV override so recovery emails match the changed password. Browser-local
+// overrides remain the login source of truth on each device.
+export async function handleSetPersonalPassword(payload, env) {
+  const systemKey = typeof payload?.system === "string" ? payload.system.toLowerCase() : "";
+  const username = typeof payload?.username === "string" ? payload.username.trim().toLowerCase() : "";
+  const player = TEAM_PLAYERS[username];
+  if (!SYSTEM_LABELS[systemKey] || !player || !player.systems.includes(systemKey)) {
+    return { status: 400, body: { error: "Unknown username or system. 未知用戶名或系統。" } };
+  }
+  const oldPassword = typeof payload?.oldPassword === "string" ? payload.oldPassword : "";
+  const newPassword = typeof payload?.newPassword === "string" ? payload.newPassword : "";
+  if (!newPassword || newPassword.length > 128) {
+    return { status: 400, body: { error: "New password must be 1-128 characters. 新密碼須為 1-128 字元。" } };
+  }
+  let current = player.password;
+  if (env.QWEN_USAGE) {
+    try {
+      const ov = await env.QWEN_USAGE.get(`pw:${systemKey}:${username}`);
+      if (typeof ov === "string" && ov) current = ov;
+    } catch {
+      // fall back to registry
+    }
+  }
+  if (oldPassword !== current) {
+    return { status: 403, body: { error: "Old password is incorrect. 舊密碼不正確。" } };
+  }
+  if (env.QWEN_USAGE) {
+    try {
+      await env.QWEN_USAGE.put(`pw:${systemKey}:${username}`, newPassword);
+    } catch {
+      return { status: 502, body: { error: "Could not store the new password. 未能儲存新密碼。" } };
+    }
+  }
+  return { status: 200, body: { ok: true } };
+}
+
+// Owner-only roster for the MyVault accounting view: name, current password,
+// systems and access level. Browser-local created accounts are not central and
+// are noted as such in the view.
+export async function handleTeamRoster(env) {
+  const all = ["mpl", "gpl", "eic", "ideal", "mcl"];
+  const rows = [
+    { username: "Anthony", password: "Anthony", systems: all, access: "Full (master) 主帳戶全權", kind: "master" },
+    { username: "AUDITOR", password: "AUDITOR", systems: all, access: "Read-only 唯讀", kind: "auditor" }
+  ];
+  for (const key of Object.keys(TEAM_PLAYERS)) {
+    const p = TEAM_PLAYERS[key];
+    let password = p.password;
+    if (env.QWEN_USAGE) {
+      for (const sys of p.systems) {
+        try {
+          const ov = await env.QWEN_USAGE.get(`pw:${sys}:${key}`);
+          if (typeof ov === "string" && ov) { password = ov; break; }
+        } catch {
+          // keep registry password
+        }
+      }
+    }
+    rows.push({
+      username: p.username,
+      password,
+      systems: p.systems,
+      access: p.username === "Steven" ? "Anthony-level (Full) 管理員級" : "All modules except Access Control 除存取控制外全部模組",
+      kind: "team"
+    });
+  }
+  return { status: 200, body: { rows } };
 }
