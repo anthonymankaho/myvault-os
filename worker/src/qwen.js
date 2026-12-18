@@ -89,7 +89,7 @@ export async function handleQwen(payload, authorization, env) {
 	if (typeof authorization !== 'string' || !/^Bearer [^\s]{10,512}$/.test(authorization))
 		throw new AIError('Sign in with GitHub to use Qwen.', 401, 'AI_AUTH_REQUIRED');
 	let input;
-	const selectedModel = payload?.model ?? env.QWEN_MODEL ?? 'qwen-plus';
+	const selectedModel = payload?.model ?? env.QWEN_MODEL ?? 'qwen3.8-flash';
 	const apiKey = payload?.apiKey || env.DASHSCOPE_API_KEY;
 	const textModels = new Set(['auto', 'qwen4-max', 'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3.7-max', 'qwen3.6-flash']);
 	if (!textModels.has(selectedModel))
