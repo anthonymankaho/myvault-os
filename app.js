@@ -135,6 +135,7 @@ const VIEWS = {
   ),
   tasks: { title: "Monthly Task" },
   accounting: { title: "Accounting System" },
+  worklog: { title: "Work Log 工作日誌" },
   study: { title: "Study source" },
   "ai-group": { title: "AI Group" },
   games: { title: "Games" },
@@ -794,6 +795,9 @@ function render() {
       break;
     case "accounting":
       renderAccounting();
+      break;
+    case "worklog":
+      renderWorklog();
       break;
     case "study":
       renderStudy();
@@ -1728,6 +1732,246 @@ function renderAccounting() {
       });
     });
   }
+}
+
+// --- Work Log 工作日誌 (owner console) --------------------------------------
+// Central activity journal for the five MEYER systems, fed by the Worker's
+// worklog-list / worklog-note actions. Owner-only: guests get a bilingual
+// sign-in note and no fetch. Styling reuses the accounting owner-console
+// classes (accounting-admin / eyebrow / game-library-note) and the roster's
+// inline-styled table.
+
+const WORKLOG_SYSTEM_KEYS = ["mpl", "gpl", "eic", "ideal", "mcl"];
+// Sentinel for the "General notes" option. The Worker treats system:"" as
+// "no filter" (carried ruling), so this option is filtered client-side:
+// kind === "note" && system === "".
+const WORKLOG_GENERAL = "__general__";
+const WORKLOG_KIND_LABELS = {
+  login: "Login 登入",
+  resume: "Resume 恢復工作階段",
+  logout: "Logout 登出",
+  save: "Save 儲存",
+  note: "Note 備註",
+};
+
+function worklogSystemLabel(key) {
+  const company = ACCOUNTING_COMPANIES.find((entry) => entry.key === key);
+  return company ? company.code : String(key || "").toUpperCase();
+}
+
+function worklogSystemOptions(includeGeneral) {
+  const options = WORKLOG_SYSTEM_KEYS.map(
+    (key) => `<option value="${key}">${escapeHtml(worklogSystemLabel(key))}</option>`,
+  ).join("");
+  return includeGeneral
+    ? `<option value="${WORKLOG_GENERAL}">General notes 一般備註</option>${options}`
+    : options;
+}
+
+function renderWorklog() {
+  const signedIn = Boolean(localStorage.getItem(TOKEN_KEY));
+  if (!signedIn) {
+    viewContainer.innerHTML = `
+      ${pageHeading("Work Log 工作日誌", "Logins, saves and notes across the five MEYER systems — owner only.")}
+      <section class="accounting-admin" aria-label="Work log sign-in">
+        <div class="accounting-admin-head">
+          <p class="eyebrow">OWNER ONLY · 只限管理員</p>
+          <h2>Sign in to open the work log <span lang="zh-Hant">登入以查看工作日誌</span></h2>
+          <p>The work log is private to the owner. Sign in with GitHub to review activity across MPL · GPL · EIC · IDEAL · MCL. <span lang="zh-Hant">工作日誌只限管理員查閱。請以 GitHub 登入，檢視 MPL · GPL · EIC · IDEAL · MCL 五個系統嘅活動。</span></p>
+        </div>
+      </section>`;
+    return;
+  }
+  ui.worklog = ui.worklog || {
+    from: addDateDays(hkDateKey(), -6),
+    to: hkDateKey(),
+    person: "",
+    system: "",
+    kind: "",
+    rows: [],
+    people: [],
+    loading: false,
+    error: "",
+    epoch: 0,
+  };
+  const wl = ui.worklog;
+  const controlStyle =
+    'style="min-height:40px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:#10171a;color:var(--text);font:500 13px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace"';
+  const labelStyle = 'style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)"';
+  viewContainer.innerHTML = `
+    ${pageHeading("Work Log 工作日誌", "Every person's logins, session resumes and data saves across the five MEYER systems, plus your narrative notes.")}
+    <section class="accounting-admin" aria-label="Work log filters and events">
+      <div class="accounting-admin-head">
+        <p class="eyebrow">OWNER CONSOLE · 管理員</p>
+        <h2>Activity <span lang="zh-Hant">活動記錄</span></h2>
+        <p>Automatic events from all session types (owner GitHub, portal code sessions for auditor and team): login, resume, logout and coalesced data saves — metadata only, never store values. <span lang="zh-Hant">所有工作階段類型（管理員 GitHub、審計員及團隊嘅入口代碼工作階段）嘅自動事件：登入、恢復、登出及合併嘅數據儲存——只記元數據，絕不記錄儲存內容。</span></p>
+      </div>
+      <div class="accounting-admin-form">
+        <label ${labelStyle}>From 由 <input type="date" id="worklog-from" ${controlStyle} value="${escapeHtml(wl.from)}"></label>
+        <label ${labelStyle}>To 至 <input type="date" id="worklog-to" ${controlStyle} value="${escapeHtml(wl.to)}"></label>
+        <label ${labelStyle}>Person 人員 <select id="worklog-person" ${controlStyle}></select></label>
+        <label ${labelStyle}>System 系統 <select id="worklog-system" ${controlStyle}>
+          <option value="">All systems 全部系統</option>
+          ${worklogSystemOptions(true)}
+        </select></label>
+        <label ${labelStyle}>Event 事件 <select id="worklog-kind" ${controlStyle}>
+          <option value="">All events 全部事件</option>
+          ${Object.entries(WORKLOG_KIND_LABELS).map(([kind, label]) => `<option value="${kind}">${escapeHtml(label)}</option>`).join("")}
+        </select></label>
+        <button class="button button-quiet" type="button" id="worklog-refresh">Refresh 重新整理</button>
+      </div>
+      <p class="accounting-admin-msg" id="worklog-status" role="status"></p>
+      <div id="worklog-rows"></div>
+    </section>
+    <section class="accounting-admin" aria-label="Add a work log note">
+      <div class="accounting-admin-head">
+        <p class="eyebrow">OWNER NOTE · 管理員備註</p>
+        <h2>Add a note <span lang="zh-Hant">新增備註</span></h2>
+        <p>A narrative note (up to 500 characters), optionally attributed to a person and a system. Leave the system as General for a workspace-wide note. <span lang="zh-Hant">敘述備註（最多 500 字），可選填人員及系統。系統揀「General 一般」即係整個工作區嘅備註。</span></p>
+      </div>
+      <div class="accounting-admin-form">
+        <textarea id="worklog-note-text" maxlength="500" rows="3" aria-label="Note text" placeholder="Note text 備註內容（最多 500 字）" style="flex:1 1 100%;min-height:72px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:#10171a;color:var(--text);font:500 13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace"></textarea>
+        <input type="text" id="worklog-note-user" maxlength="64" placeholder="Person (optional) 人員（可選）" aria-label="Note person (optional)">
+        <select id="worklog-note-system" ${controlStyle} aria-label="Note system (optional)">
+          <option value="">General 一般</option>
+          ${worklogSystemOptions(false)}
+        </select>
+        <button class="button button-primary" type="button" id="worklog-note-add">Add note 新增備註</button>
+      </div>
+      <p class="accounting-admin-msg" id="worklog-note-msg" role="status"></p>
+    </section>
+    <p class="game-library-note">This is an operational journal, not a tamper-proof audit: events report the username the system session claims, and the per-session token proves system access, not identity. Accounts created in a browser's Access Control live in that browser only and are not listed here. <span lang="zh-Hant">呢個係營運日誌，唔係防篡改嘅安全審計：事件記錄嘅係系統工作階段聲稱嘅用戶名，工作階段權杖只證明系統存取權，唔證明身份。喺瀏覽器 Access Control 建立嘅帳戶只存於該瀏覽器，不列於此。</span></p>`;
+
+  const fromInput = viewContainer.querySelector("#worklog-from");
+  const toInput = viewContainer.querySelector("#worklog-to");
+  const personSelect = viewContainer.querySelector("#worklog-person");
+  const systemSelect = viewContainer.querySelector("#worklog-system");
+  const kindSelect = viewContainer.querySelector("#worklog-kind");
+  systemSelect.value = wl.system;
+  kindSelect.value = wl.kind;
+
+  const paintPeople = () => {
+    const people = [...new Set([...wl.people, ...(wl.person ? [wl.person] : [])])]
+      .sort((a, b) => a.localeCompare(b));
+    personSelect.innerHTML = `<option value="">All people 全部人員</option>${people
+      .map((person) => `<option value="${escapeHtml(person)}">${escapeHtml(person)}</option>`)
+      .join("")}`;
+    personSelect.value = wl.person;
+  };
+
+  const paintRows = () => {
+    const status = viewContainer.querySelector("#worklog-status");
+    const box = viewContainer.querySelector("#worklog-rows");
+    if (!status || !box) return; // view switched while a fetch was in flight
+    if (wl.loading) {
+      status.textContent = "Loading… 載入中";
+      delete status.dataset.kind;
+      box.innerHTML = '<p class="accounting-admin-msg">Loading… 載入中</p>';
+      return;
+    }
+    if (wl.error) {
+      status.textContent = wl.error;
+      status.dataset.kind = "error";
+      box.innerHTML = "";
+      return;
+    }
+    status.textContent = `${wl.rows.length} event(s) 事件 · ${wl.from} → ${wl.to}`;
+    delete status.dataset.kind;
+    if (!wl.rows.length) {
+      box.innerHTML = '<p class="accounting-admin-msg">No events in this range. 此範圍內沒有事件。</p>';
+      return;
+    }
+    const cell = 'style="text-align:left;padding:6px 8px;border-top:1px solid rgba(148,163,184,.25)"';
+    const rows = wl.rows.map((row) => `
+      <tr>
+        <td ${cell}>${escapeHtml(formatTime(row.ts))}</td>
+        <td ${cell}><b>${escapeHtml(row.user)}</b></td>
+        <td ${cell}>${row.system ? escapeHtml(worklogSystemLabel(row.system)) : "General 一般"}</td>
+        <td ${cell}>${escapeHtml(WORKLOG_KIND_LABELS[row.kind] || row.kind)}</td>
+        <td ${cell}>${escapeHtml(row.detail || "")}</td>
+      </tr>`).join("");
+    box.innerHTML = `<table id="worklog-table" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th ${cell}>Time 時間</th><th ${cell}>Person 人員</th><th ${cell}>System 系統</th><th ${cell}>Event 事件</th><th ${cell}>Detail 詳情</th></tr></thead><tbody>${rows}</tbody></table>`;
+  };
+
+  const loadWorklog = async () => {
+    wl.from = fromInput.value || wl.from;
+    wl.to = toInput.value || wl.to;
+    wl.loading = true;
+    wl.error = "";
+    const epoch = ++wl.epoch;
+    paintRows();
+    try {
+      const general = wl.system === WORKLOG_GENERAL;
+      const result = await call("worklog-list", {
+        from: wl.from,
+        to: wl.to,
+        system: general ? "" : wl.system,
+        user: wl.person,
+        kind: wl.kind,
+      });
+      if (epoch !== wl.epoch) return; // a newer fetch (or re-render) superseded this one
+      let rows = Array.isArray(result.rows) ? result.rows : [];
+      // Carried ruling: worklog-list treats system:"" as "no filter", so the
+      // "General notes" option is applied client-side — notes with no system.
+      if (general) rows = rows.filter((row) => row.kind === "note" && (row.system || "") === "");
+      wl.rows = rows;
+      for (const row of rows) {
+        if (row.user && !wl.people.includes(row.user)) wl.people.push(row.user);
+      }
+    } catch (error) {
+      if (epoch !== wl.epoch) return;
+      wl.rows = [];
+      wl.error = error.message || "Could not load the work log. 無法載入工作日誌。";
+    }
+    wl.loading = false;
+    paintPeople();
+    paintRows();
+  };
+
+  fromInput.addEventListener("change", loadWorklog);
+  toInput.addEventListener("change", loadWorklog);
+  personSelect.addEventListener("change", () => { wl.person = personSelect.value; loadWorklog(); });
+  systemSelect.addEventListener("change", () => { wl.system = systemSelect.value; loadWorklog(); });
+  kindSelect.addEventListener("change", () => { wl.kind = kindSelect.value; loadWorklog(); });
+  viewContainer.querySelector("#worklog-refresh").addEventListener("click", loadWorklog);
+
+  const noteText = viewContainer.querySelector("#worklog-note-text");
+  const noteUser = viewContainer.querySelector("#worklog-note-user");
+  const noteSystem = viewContainer.querySelector("#worklog-note-system");
+  const noteAdd = viewContainer.querySelector("#worklog-note-add");
+  const noteMsg = viewContainer.querySelector("#worklog-note-msg");
+  noteAdd.addEventListener("click", async () => {
+    const text = noteText.value.trim();
+    if (!text) {
+      noteMsg.textContent = "Write a note first. 請先輸入備註。";
+      noteMsg.dataset.kind = "error";
+      noteText.focus();
+      return;
+    }
+    noteAdd.disabled = true;
+    noteMsg.textContent = "Adding… 新增中";
+    delete noteMsg.dataset.kind;
+    try {
+      await call("worklog-note", {
+        text,
+        user: noteUser.value.trim() || undefined,
+        system: noteSystem.value,
+      });
+      noteText.value = "";
+      noteMsg.textContent = "Note added. 已新增備註。";
+      noteMsg.dataset.kind = "success";
+      await loadWorklog();
+    } catch (error) {
+      noteMsg.textContent = error.message || "Could not add the note. 無法新增備註。";
+      noteMsg.dataset.kind = "error";
+    } finally {
+      noteAdd.disabled = false;
+    }
+  });
+
+  paintPeople();
+  paintRows();
+  loadWorklog();
 }
 
 function fieldHtml(field, item = {}) {
@@ -3224,6 +3468,21 @@ async function updateLegacyConstellationBackground() {
     renderer.domElement.remove();
   };
 }
+
+// Work Log 工作日誌 nav item: injected right after Accounting System so the
+// static sidebar markup in index.html stays untouched. Must run before the
+// nav click / icon / aria-label wiring below so the new button is included.
+(() => {
+  const accountingLink = document.querySelector('.nav-link[data-view="accounting"]');
+  if (!accountingLink || document.querySelector('.nav-link[data-view="worklog"]')) return;
+  const link = document.createElement("button");
+  link.className = "nav-link";
+  link.type = "button";
+  link.dataset.view = "worklog";
+  link.innerHTML =
+    '<span data-icon="tasks"></span><span class="nav-label">Work Log <span lang="zh-Hant">工作日誌</span></span>';
+  accountingLink.after(link);
+})();
 
 document.querySelectorAll(".nav-link").forEach((link) => {
   link.addEventListener("click", () => navigate(link.dataset.view));
