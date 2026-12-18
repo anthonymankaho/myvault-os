@@ -52,10 +52,10 @@ export const TEAM_PLAYERS = {
     password: "Chloe",
     systems: ["eic"]
   },
-  kaite: {
-    username: "Kaite",
+  katie: {
+    username: "Katie",
     email: "katiel@meyer-msc.com",
-    password: "Kaite",
+    password: "Katie",
     systems: ["eic"]
   }
 };
