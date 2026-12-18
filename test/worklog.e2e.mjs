@@ -7,8 +7,11 @@
 //   2. Close viewer (code kept in sessionStorage), re-open IDEAL -> the portal
 //      bootstrap clears the session on load, so the login gate shows again;
 //      logging in again produces a second login/resume row.
-//   3. A data-key write burst inside the iframe goes through the injected
-//      capture wrapper -> ONE coalesced save row with friendly store labels.
+//   3. Open the Accounting module tile inside IDEAL (a NESTED srcdoc realm the
+//      capture bootstrap must patch), stage a balanced manual voucher through
+//      the Journal tab UI, then burst a CoA note edit + "Post balanced
+//      vouchers" inside one coalescing window -> ONE coalesced save row with
+//      friendly store labels, written from the module realm's own Storage.
 //   4. MyVault OS served locally (scratchpad serve-myvault.mjs, 127.0.0.1:8080)
 //      with the owner token injected: #worklog renders the Ada rows, a note
 //      added via the form appears, the "General notes" system option shows
@@ -186,21 +189,83 @@ try {
   }, KV_VISIBILITY_TIMEOUT_MS, 2000);
   check(!!secondLogin, "second login/resume row recorded for the re-open");
 
-  // ---- Phase 3: data-key write burst -> ONE coalesced save row ----
-  console.log("Phase 3: data save burst inside the iframe -> one coalesced save row");
+  // ---- Phase 3: REAL module-tile UI save in the NESTED realm -> ONE save row ----
+  // Open the Accounting tile in the IDEAL hub: the hub decodes the built-in
+  // payload into #frame-accounting's srcdoc, a nested realm with its OWN
+  // Storage.prototype that the capture bootstrap must patch (frame load +
+  // MutationObserver path). Every write below happens through that module's
+  // real UI handlers (addDraftLine / draftEdit / coaEdit / postDrafts), never
+  // a direct localStorage call from the test.
+  console.log("Phase 3: Accounting module-tile UI save in the nested realm -> one coalesced save row");
+  await frame.click("#tile-accounting");
+  const moduleFrame = await pollUntil(async () => {
+    for (const f of frame.childFrames()) {
+      if (await f.$(".tabs button[data-tab='journal']").catch(() => null)) return f;
+    }
+    return null;
+  }, 60000, 500);
+  check(!!moduleFrame, "Accounting tile opened the nested module iframe");
+  if (!moduleFrame) throw new Error("Accounting module frame never became ready");
+  // The patch lands on the module's frame load event, just after its scripts
+  // run; poll briefly so the check does not race the load event.
+  const realmPatched = await pollUntil(
+    () => moduleFrame.evaluate(() => window.__wlPatched === true).catch(() => false),
+    15000,
+    250,
+  );
+  check(realmPatched, "capture bootstrap patched the nested module realm's Storage.prototype");
+
+  // The module re-renders its tables inside every onchange handler, so each
+  // typed value is committed with an explicit blur (fires the native change
+  // handler) before the next element is touched — no detached-node races.
+  const typeAndCommit = async (locator, value) => {
+    await locator.fill(value);
+    await locator.evaluate((el) => el.blur());
+  };
+
+  // Stage a balanced manual voucher through the Journal tab UI: Dr 5300 Audit
+  // Fee 100 / Cr 1110 HSBC CA 100, dated the current period end. These draft
+  // writes are real saves too; let their (Journal-only) flush fire BEFORE the
+  // burst baseline so the burst window holds only the final two actions.
+  const postedBefore = Number(
+    ((await moduleFrame.textContent("#jn-posted-count")) || "").match(/(\d+) in total/)?.[1] ?? NaN,
+  );
+  await moduleFrame.click("button[onclick='addDraftLine()']");
+  const draftRow = (i) => moduleFrame.locator("#jn-drafts tbody tr:not(.section)").nth(i);
+  await typeAndCommit(draftRow(0).locator("td:nth-child(3) input"), "5300");
+  await typeAndCommit(draftRow(0).locator("td:nth-child(6) input"), "100");
+  await moduleFrame.click("#jn-drafts tr.section button[onclick^='addDraftLine']"); // + line, same batch
+  await typeAndCommit(draftRow(1).locator("td:nth-child(3) input"), "1110");
+  await typeAndCommit(draftRow(1).locator("td:nth-child(7) input"), "100");
+  await new Promise((resolve) => setTimeout(resolve, 3000)); // staging flush (2 s window) fires
+
   const { rows: preSaveRows } = await listToday({ system: "ideal", kind: "save" });
   const saveBaselineTs = maxTs(preSaveRows);
-  // Writing data keys via the iframe's localStorage exercises the injected
-  // capture wrapper (Storage.prototype.setItem patch) — the mechanism under
-  // test. This browser context is throwaway; portal data never writes back.
-  const originals = await frame.evaluate(() => ({
-    journal: localStorage.getItem("ideal_acc_journal"),
-    coa: localStorage.getItem("ideal_acc_coa"),
-  }));
-  await frame.evaluate((runId) => {
-    localStorage.setItem("ideal_acc_journal", JSON.stringify({ e2e: "worklog-save", runId }));
-    localStorage.setItem("ideal_acc_coa", JSON.stringify({ e2e: "worklog-save", runId }));
-  }, RUN_ID);
+
+  // The burst, inside ONE 2 s coalescing window: a CoA note edit (acc_coa)
+  // immediately followed by Post balanced vouchers (acc_journal + acc_meta).
+  // The notes blur fires coaEdit; the Post click fires postDrafts. The two
+  // burst clicks use force:true so they skip Playwright's ~1 s actionability
+  // waits — otherwise the CoA-write -> Post-write gap exceeds the 2 s window
+  // and the two stores flush as separate rows instead of one coalesced row.
+  await moduleFrame.click(".tabs button[data-tab='coa']");
+  await typeAndCommit(
+    moduleFrame.locator("#coa-list input[onchange=\"coaEdit(0,'notes',this.value)\"]"),
+    `e2e worklog ${RUN_ID}`,
+  );
+  await moduleFrame.click(".tabs button[data-tab='journal']", { force: true });
+  await moduleFrame.click("button[onclick='postDrafts()']", { force: true }); // writes acc_journal + acc_meta
+  const postedAfter = Number(
+    ((await moduleFrame.textContent("#jn-posted-count")) || "").match(/(\d+) in total/)?.[1] ?? NaN,
+  );
+  check(
+    Number.isFinite(postedBefore) && postedAfter === postedBefore + 2,
+    `balanced voucher posted through the module UI (${postedBefore} -> ${postedAfter} posted lines)`,
+  );
+  check(
+    ((await moduleFrame.textContent("#jn-drafts")) || "").includes("No draft lines"),
+    "Journal tab shows no drafts left after posting",
+  );
   const saveRows = await pollUntil(async () => {
     const { rows } = await listToday({ system: "ideal", kind: "save" });
     const burst = rows.filter(
@@ -211,7 +276,7 @@ try {
     );
     return burst.length ? burst : null;
   }, KV_VISIBILITY_TIMEOUT_MS, 2000);
-  check(!!saveRows, "save event captured from the iframe's storage wrapper");
+  check(!!saveRows, "save event captured from the nested module realm's storage wrapper");
   // Let any (incorrect) second flush surface, then assert coalescing held.
   // Re-list a few times: an edge cache can briefly regress between requests.
   await new Promise((resolve) => setTimeout(resolve, 3000));
@@ -231,13 +296,9 @@ try {
     burstAfter.length === 1 && burstAfter[0].user === "Ada" && / · \d+ B$/.test(burstAfter[0].detail || ""),
     "save row: user Ada, friendly labels + total bytes detail",
   );
-  // Restore whatever the fresh profile held before the test writes.
-  await frame.evaluate((prev) => {
-    if (prev.journal === null) localStorage.removeItem("ideal_acc_journal");
-    else localStorage.setItem("ideal_acc_journal", prev.journal);
-    if (prev.coa === null) localStorage.removeItem("ideal_acc_coa");
-    else localStorage.setItem("ideal_acc_coa", prev.coa);
-  }, originals);
+  // No restore needed: this browser context is throwaway (closed below) and
+  // portal data never writes back to the repos. Skipping the restore also
+  // avoids one more production save row.
 
   // ---- Phase 4: MyVault #worklog view (local serve, owner token injected) ----
   console.log("Phase 4: MyVault OS #worklog view — rows, note, general filter, guest gate");
