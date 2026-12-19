@@ -12,8 +12,9 @@ import {
 } from "./ws-engine.mjs";
 import { DIPLOMACY_ACTIONS, DEBATE_CARDS, debateRound } from "./ws-diplomacy.mjs";
 import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS, careerProspect } from "./ws-court.mjs";
-import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
-import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, gridPixel, gridDist, GRID_COLS, GRID_ROWS, GRID_CELL_SIZE, GRID_MARGIN, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS, hexTacticOptions, hexStratagem, hexStratagemList, stratagemTargets, hexRetreatUnit, retreatZoneOk, wallTotals, estimateDamage, BATTLE_STRATAGEMS, counterNote, STATUS_LABELS } from "./ws-hexbattle.mjs";
+import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS } from "./ws-battle.mjs";
+import { BATTLEFIELD_BY_ID } from "./ws-battlefields.mjs";
+import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, gridPixel, gridDist, GRID_COLS, GRID_ROWS, GRID_CELL_SIZE, GRID_MARGIN, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS, hexTacticOptions, hexStratagem, hexStratagemList, stratagemTargets, hexRetreatUnit, retreatZoneOk, wallTotals, estimateDamage, BATTLE_STRATAGEMS, counterNote, STATUS_LABELS, autoPlayHexBattle } from "./ws-hexbattle.mjs";
 import { WEATHER_RULES, stratagemChance } from "./ws-battle-rules.mjs";
 import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder, taskDesc, taskProgress, canDeclineTask, declineTask, DECLINE_COST, MERIT_GRADES } from "./ws-court.mjs";
 import { checkBattleEvents } from "./ws-events.mjs";
@@ -1544,8 +1545,8 @@ function openHelp() {
       <b style="color:var(--bronze2)">回合</b>：每回合＝一月。你行動後按「結束回合」，AI 諸侯行動、事件觸發、收支結算，然後行軍抵達／戰鬥。<br>
       <b style="color:var(--bronze2)">內政</b>：每將每回合行動一次。開墾／商業／城防／治安／訓練／徵兵／賑濟，真正影響 Game State。<b>徵兵上限＝人口×20%</b>（只限新增徵兵；駐兵可高於此，如歷史常備軍、增援、俘虜併入）。<br>
       <b style="color:var(--bronze2)">兵種</b>：步兵／騎兵／弩兵／車兵／水軍／銳士，各有攻擊力、防備力、成本與地形加成。徵兵時選兵種；戰鬥傷害按全軍兵種組成加權計算（騎兵平原強、弩兵守關強、車兵春秋平原強、水軍水鄉強）。<b>特殊兵種（只限該國徵募）</b>：周「近」評9（近衛）、秦「胡」評6（胡騎）／「射」評7（射士）、趙「胡」評6、韓魏齊「戈」評5（戈戟）、楚「卒」評6（楚卒）。<br>
-      <b style="color:var(--bronze2)">野戰</b>：敵對兩軍同一路徑反向行軍（X→Y 對 Y→X，戰爭或好感≤30）於途中遭遇野戰：無城壘方格戰棋（玩家參戰）或公式自動結算（AI對AI）；勝方續行軍、敗方潰散被俘。<br>
-      <b style="color:var(--bronze2)">軍事／戰鬥</b>：出陣攻相鄰敵城，行軍一回合抵達後進入<b>方格戰棋戰場</b>（三國志式戰棋、原創介面）：兵種各有立體風格棋子，點己子→點綠格移動／點紅框攻擊；弩兵射程2；ZOC 貼敵只能移1格；地形格（平原／山地／關隘／水／林）影響移動與攻防；城防歸零後，攻軍移入城門格即可佔城。士氣、補給、單挑、天氣入計算——計算結果＋可控隨機，非純隨機。亦可「快速結算」自動打完。AI 對 AI 自動結算。<br>
+      <b style="color:var(--bronze2)">野戰</b>：敵對兩軍同一路徑反向行軍（X→Y 對 Y→X，戰爭或好感≤30）於途中遭遇野戰：無城壘方格戰棋（玩家參戰），AI 對 AI 則在同一戰棋上自動打完；勝方續行軍、敗方潰散被俘。<br>
+      <b style="color:var(--bronze2)">軍事／戰鬥</b>：出陣攻相鄰敵城，行軍一回合抵達後進入<b>方格戰棋戰場</b>（三國志式戰棋、原創介面）：兵種各有立體風格棋子，點己子→點綠格移動／點紅框攻擊；弩兵射程2；ZOC 貼敵只能移1格；地形格（平原／山地／關隘／水／林）影響移動與攻防；城防歸零後，攻軍移入城門格即可佔城。士氣、補給、單挑、天氣入計算——計算結果＋可控隨機，非純隨機。亦可「快速結算」由 AI 接手雙方、按同一戰棋規則打完；AI 對 AI 之戰亦在同一戰棋上自動打完。長平、伊闕、鄢郢、邯鄲、即墨、桂陵、馬陵附近之戰使用手繪「名戰場」地圖。<br>
       <b style="color:var(--bronze2)">外交</b>：贈禮／同盟／互不侵犯／通商／威脅／說服／合縱／破盟／求援／勸降。受國力、軍力、好感、武將能力、性格影響。<br>
       <b style="color:var(--bronze2)">好感度</b>：0–100。同盟>80・普通>50・險惡>30・敵對>10・≤10開戰。締結同盟須好感>80。<br>
       <b style="color:var(--bronze2)">爵位</b>：周朝官爵 王+10／公+7／伯+5／侯+3，加成<b>只限君主</b>全能力。初始按史實（楚吳越自稱王、宋公、秦鄭伯、餘侯）。<br>
@@ -1685,6 +1686,11 @@ function renderHexModal() {
     tokens += renderTroopPiece(u, x, y, color, sel, isTarget, hb.selected && isTarget && !hb.casting ? targetTip(s, hb, hb.selected, u) : "");
   }
   const wx = weatherOverlay(hb.battle.weather?.id, W, H);
+  const famous = hb.battlefield ? BATTLEFIELD_BY_ID[hb.battlefield] : null;
+  const placeNames = (famous?.labels ?? []).filter((l) => !(hb.walls && l.c >= GRID_COLS - 4)).map((l) => {
+    const { x, y } = gridPixel(l.c, l.r);
+    return `<text x="${x}" y="${y - 14}" text-anchor="middle" font-size="11" font-weight="700" fill="#f3e3b0" stroke="#0c1210" stroke-width="3" paint-order="stroke" pointer-events="none" opacity=".92">${esc(l.text)}</text>`;
+  }).join("");
   const att = hb.units.filter((u) => u.side === "att").reduce((a, u) => a + u.troops, 0);
   const def = hb.units.filter((u) => u.side === "def").reduce((a, u) => a + u.troops, 0);
   const wt = hb.walls ? wallTotals(hb) : null;
@@ -1704,17 +1710,23 @@ function renderHexModal() {
         <span class="pill" style="color:${stateColor(b.attackerState)}">攻 ${fmt(att)}</span>
         <span class="pill" style="color:${stateColor(b.defenderState)}">守 ${fmt(def)}</span>
         ${wt ? `<span class="pill" style="color:#e6c65a" title="城牆總耐久；城門破則可長驅直入">城牆 ${fmt(wt.hp)}/${fmt(wt.max)}${wt.gateOpen ? "・城門已破" : wt.breached ? "・已有缺口" : ""}</span>` : hb.fort ? `<span class="pill" style="color:#e6c65a">城防 ${hb.fort.defense}</span>` : `<span class="pill" style="color:#e05252">野戰・無城壘</span>`}
-        <span class="pill" title="攻方每日耗糧3%；守軍靠近糧倉會燒糧">糧 ${fmt(b.army.food)}</span>
+        <span class="pill" title="攻方每日耗糧1%（守方0.7%）；守軍靠近糧倉會燒糧">糧 ${fmt(b.army.food)}</span>
         <span class="pill" style="color:#a78bfa" title="計策點：施計消耗，第4、7日各補1點">計策點 攻${hb.sp.att}・守${hb.sp.def}</span>
         ${fWeather ? `<span class="pill" title="明日天氣預報">明日：${esc(fWeather.name)}</span>` : ""}
         ${incoming.length ? `<span class="pill" style="color:#68d391">援軍${incoming.map((n) => (n > 0 ? `${n}日後` : "將至")).join("、")}</span>` : ""}${foeIncoming ? `<span class="pill" style="color:#e36a61">敵援在途</span>` : ""}
         <span class="hint">${esc(b.weather.desc ?? WEATHER_RULES[b.weather.id]?.desc ?? "")}</span>
       </div>
-      <svg class="war-grid" viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" style="width:100%;background:#0c1210;border:1px solid var(--line);border-radius:10px">${hexes}${tokens}${wx}</svg>
+      ${famous ? `<div class="famous-field" style="margin:0 0 8px;padding:6px 10px;border:1px solid #6d5a2e;border-radius:8px;background:#1a1712">
+        <b style="color:var(--bronze2)">名戰場・${esc(famous.battle)}</b> <span class="hint">${esc(famous.year)}・${esc(famous.battleEn)}</span>
+        <span class="pill" style="color:${famous.tag === "史實" ? "#68d391" : "#e6c65a"}" title="${famous.tag === "史實" ? "地望明確，有史可據" : "地望有爭議，依記載描繪"}">${esc(famous.tag)}</span>
+        <div class="hint" style="margin-top:3px">${esc(famous.note)}</div>
+        <div class="hint" style="margin-top:2px;opacity:.8">${esc(famous.noteEn)}</div>
+      </div>` : ""}
+      <svg class="war-grid" viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" style="width:100%;background:#0c1210;border:1px solid var(--line);border-radius:10px">${hexes}${placeNames}${tokens}${wx}</svg>
       <div class="tactic-row">
         ${hb.concluded ? `<button class="btn btn-primary" id="hex-done">繼續 ▶</button>`
         : hb.phase === "council" ? `${Object.entries(POLICIES).map(([k, v]) => `<button class="btn btn-sm ${hb.policy === k ? "sel" : ""}" data-policy="${k}" title="${v.desc}">${v.name}</button>`).join("")}<button class="btn btn-primary" id="hex-start">開戰 ▶</button><span class="hint">軍議：點己方棋子→點綠區格佈陣；選方針後開戰。</span>`
-        : `<button class="btn btn-primary" id="hex-end">結束回合 ▶</button><button class="btn btn-danger" id="hex-retreat">全軍撤退</button><button class="btn" id="hex-auto">快速結算</button>
+        : `<button class="btn btn-primary" id="hex-end">結束回合 ▶</button><button class="btn btn-danger" id="hex-retreat">全軍撤退</button><button class="btn" id="hex-auto" title="由AI接手雙方，以同一戰棋規則打完此戰">快速結算</button>
           ${sel && hb.targets.length ? `<span class="hint">戰法:</span>${tacticList.map((k) => `<button class="btn btn-sm ${(hb.tactic ?? "assault") === k ? "sel" : ""}" data-htactic="${k}" title="${HEX_TACTICS[k].desc}">${HEX_TACTICS[k].name}</button>`).join("")}` : ""}
           ${sel && stratList.length ? `<span class="hint">計策:</span>${stratList.map((st) => `<button class="btn btn-sm ${hb.casting === st.id ? "sel" : ""}" data-cast="${st.id}" ${st.usable ? "" : "disabled"} title="${esc(st.desc + (st.usable ? "" : "（" + st.reason + "）"))}">${st.name}<small>·${st.cost}</small></button>`).join("")}` : ""}
           ${sel ? `<button class="btn btn-sm" id="hex-duel">單挑</button><button class="btn btn-sm" id="hex-hide">埋伏</button>${retreatZoneOk(hb, sel) ? `<button class="btn btn-sm" id="hex-unit-retreat" title="退出戰場，部隊保全歸隊">撤出本隊</button>` : ""}<span class="pill">領兵上限${fmt(commandCap(s, sel.officerId))}</span>` : ""}`}
@@ -1804,7 +1816,8 @@ function renderHexModal() {
   });
   el.querySelector("#hex-end")?.addEventListener("click", () => { clearSel(); hexEndPlayerPhase(s, hb); after(); });
   el.querySelector("#hex-retreat")?.addEventListener("click", () => { hb.retreat = true; checkConclusion(s, hb); after(); });
-  el.querySelector("#hex-auto")?.addEventListener("click", () => { const rb = autoResolveBattle(s, b.army); b.concluded = true; b.result = rb.result; b.finalized = true; ui.hex = null; renderBattleModal(); });
+  // 快速結算: the AI plays out the rest of this same board (same rules, same state).
+  el.querySelector("#hex-auto")?.addEventListener("click", () => { clearSel(); autoPlayHexBattle(s, hb); after(); });
   el.querySelector("#hex-done")?.addEventListener("click", () => { ui.hex = null; ui.battle = null; advancePendingBattles(); });
 }
 

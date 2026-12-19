@@ -146,7 +146,7 @@ Game State is the single source of truth; UI only renders it and calls engine ac
 ### Testing 測試
 
 ```bash
-node --test test/*.test.*                       # 139 tests (82 hub + 57 game)
+node --test test/*.test.*                       # 278 tests (100 hub + 178 game)
 node <playwright-verify>/myvault_warring_states_verify.js   # standalone, 26 checks
 node <playwright-verify>/myvault_ws_hub_verify.js           # hub embed, 8 checks
 node <playwright-verify>/myvault_ws_live_verify.js          # live Pages, 7 checks
