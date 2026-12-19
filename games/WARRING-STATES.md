@@ -43,6 +43,14 @@ Game State is the single source of truth; the UI only renders it and calls engin
 | `ws-save.mjs` | Full-state serialize/validate/deserialize; 9 manual slots + separate autosave; export/import JSON |
 | `ws-ui.mjs` + `warring-states.html` | SVG strategic map over an **original antique geographic base map** (coast/Bohai/Yellow/East seas; 河水/江水/淮水/濟水/渭水/汾水/漢水; 雲夢澤/洞庭/彭蠡澤/具區; 太行/秦嶺/泰山/華山/巫山/燕山), panels, dialogs, battle screen, save/load, help |
 
+### Strategic map & city icons / 大地圖與城池圖示 (2026-12-19)
+
+- **Map**: roads between adjacent cities, state territory fills (cached Voronoi clipped to land) with glowing borders, faint state names, animated march banners with route dashes, siege ⚔ markers.
+- **Zoom/pan**: 1×–4× wheel zoom toward the cursor, double-click zoom, drag pan, two-finger pinch, +/−/arrow keys, animated zoom buttons. Pan/zoom only rewrites the SVG `viewBox` (no re-render).
+- **Level of detail**: `data-lod` 0/1/2 scales city labels and hides minor-city troop counts / defense rings when zoomed out; state names fade in close-up. Troop counts use `18k` style.
+- **City icons**: original SVG glyphs by tier (capital = palace towers, major = walled keep, minor = small fort) tinted by owner, with a defense ring and a siege pulse.
+- Screenshots: `docs/screenshots/ws-san7/`.
+
 ### Tactical board update / 戰棋改版
 
 - The tactical board is a 13×9 square grid with four-direction movement and Manhattan range. Legacy `hex*` exports remain for older callers; gameplay uses `grid*` helpers.
@@ -50,13 +58,29 @@ Game State is the single source of truth; the UI only renders it and calls engin
 - At city defense 0, the gate is a reachable movement tile and is no longer an attack target. Moving an attacker onto it concludes the siege and captures the city. Direct attacks against a breached fort are ignored.
 - Field-battle council deployment now safely handles battles without a city fort.
 
+### Battle depth upgrade / 戰棋深化 (2026-12-19)
+
+Rules live in `games/ws-battle-rules.mjs` (pure data + formulas, covered by `test/ws-battle-depth.test.mjs`); `ws-hexbattle.mjs` applies them. Ideas are generic strategy-genre mechanics; all code and art are original.
+
+- **Walls & gate 城牆/城門**: a wall column (col 9) with a gate (row 5). Segment HP = `wallMaxFor(city defense)`; gate = 70% of it. 破城 (breach) rams do ×1.6 (gate ×2.2) at a 3% self-loss; 火攻 vs walls/gate only works in dry weather. Defenders can stand on wall cells; a destroyed segment/gate opens the line. City defense mirrors the remaining wall.
+- **Weather 天候** (晴/雨/雪/霧/大風, drifting daily with a one-day forecast): rain/snow slow mounted/foot units and spoil fire, snow also drains attacker morale, fog cuts range and favours stratagems, 大風 boosts fire. (大風 exists only on the tactical board, not in the abstract resolver.)
+- **Counters 兵種相剋** (`COUNTER` table): cavalry/胡 ×1.3 vs archers/crossbow, 戈 ×1.35 vs cavalry/chariots, chariots ×1.2 vs infantry, archers/crossbow ×1.15 vs mounted, infantry ×1.15 vs shooters, elite/guard ×1.12 vs infantry/shooters; shown as `相剋×1.30` in the log and in the damage preview.
+- **Stratagems 計策 (SP-limited)**: 火計 / 混亂 / 挑撥 / 落石 / 水攻 / 鼓舞. Cost 1–2 計策點 (SP grows with commander 智力), success = f(caster 智力 vs target 智力/武力, terrain, weather), statuses (burning, confused, provoked) last a few turns.
+- **Morale, training, rout 士氣/潰走**: morale drives damage and rout; routed units flee and rally; a unit can withdraw (撤出本隊) from the retreat zone with its troops preserved.
+- **Supply 糧**: each side's depot (糧倉) feeds its units; a depot raid or an empty larder causes starvation attrition and morale loss.
+- **Reinforcements 援軍**: defender reserve arrives on day 3, attacker reserve on day 4 when the source city can pay; countdown is shown in the info pills.
+- **Duel 單挑**: needs both officers present, 武力>70 and adjacency; the target may refuse (chance from relative 武力, boldness, morale) which costs them 士氣-6 — so duels cannot be farmed. 3 rounds of 猛攻/佯攻/固守.
+- **Capture 俘虜**: defeated enemy officers can be captured after the battle (`captureChance`, `applyBattleCaptures` in `ws-battle.mjs`).
+- Battles are transient (not saved); the abstract resolver `ws-battle.mjs` / 快速結算 does **not** use these rules (kept deterministic).
+- Not done: famous-battlefield maps, covert ops, empty-fort gambit, rough-road morale penalty.
+
 ## Core rules
 
 - **Turn = one month.** Player commands → End Turn → AI states act → events → upkeep (income/consumption/growth/loyalty/aging) → marches arrive → battles → next player phase.
 - **Domestic** (each consumes one officer action/turn): 開墾/商業/城防/治安/訓練/徵兵/賑濟. Gains scale with 政治/統率/武力/魅力 and traits (屯田×1.5, 築城×1.5, 商才×1.5, 兵家×1.5, 法家+15%).
 - **Troop cap = RECRUITMENT limit, not garrison limit.** `troopCap = population × 20%`. New recruitment can never push troops above it (the math accounts for population shrinking as you recruit). Existing garrison — historical standing armies, reinforcements, captured troops merged in — **may exceed** 20%; it is never force-disbanded.
 - **Troop types (兵種)** with attack/defense/cost/terrain: 步兵 1.0/1.0, 騎兵 1.3/0.8 (plain↑), 弩兵 1.15/1.15 (pass↑), 車兵 1.25/0.9 (Spring-Autumn plain↑), 水軍 1.0/1.05 (river↑), 銳士 1.35/1.25 (elite, costly). **State-specific special troops (特殊兵種, user-specified ratings)**: 周「近」9 (royal guards), 秦「胡」6 (Hu cavalry) +「射」7 (archers, range 2), 趙「胡」6, 韓/魏/齊「戈」5 (halberdiers), 楚「卒」6 (Chu levy). Each is recruitable only by its listed states and appears in that state's starting composition. Composition is conserved through recruitment, marches, merges and battle losses; battle damage is weighted by each side's composition and terrain.
-- **Battle** is calculated, not pure RNG: troop size × commander leadership × morale × training × tactic × terrain × supply × wall × weather × troop-type × ±15% jitter. Player-involved battles open a **square-grid war-chess battlefield** (`ws-hexbattle.mjs`): units split by troop type, square movement / range (crossbow 2) / ZOC, terrain tiles, fort breach then occupation = capture, duels, supply/morale ticks; each troop type has a distinct miniature. A breached fort is a movement destination and is removed from attack targets. A 快速結算 button auto-resolves. AI-vs-AI auto-resolves. Duels, wall breach, starvation and routs modelled.
+- **Battle** is calculated, not pure RNG: troop size × commander leadership × morale × training × tactic × terrain × supply × wall × weather × troop-type × ±15% jitter. Player-involved battles open a **square-grid war-chess battlefield** (`ws-hexbattle.mjs`): units split by troop type, square movement / range (crossbow 2) / ZOC, terrain tiles, fort breach then occupation = capture, duels, supply/morale ticks; each troop type has a distinct miniature. A breached fort is a movement destination and is removed from attack targets. Walls/gate, weather, stratagems, morale/rout, depot supply, reinforcements, retreat, officer capture and duel refusal are described in *Battle depth upgrade* above. A 快速結算 button auto-resolves with the older abstract resolver; AI-vs-AI auto-resolves too.
 - **Victory**: own every active city (unification). **Defeat**: lose all cities.
 
 ## Court upgrade (v2, 2026-12-16)
@@ -165,7 +189,7 @@ Scenarios: 前506 柏舉之戰 (春秋, 《左傳》), 前350 商鞅變法, 前3
 ## Testing
 
 ```
-node --test test/*.test.*        # 139 tests: 82 existing + 57 game (data/engine/battle/save/troops/hexbattle)
+node --test test/ws-*.test.mjs   # 160 tests (incl. 23 in ws-battle-depth.test.mjs)
 node C:\Users\User\playwright-verify\myvault_warring_states_verify.js   # standalone game, 23 checks
 node C:\Users\User\playwright-verify\myvault_ws_hub_verify.js           # hub Games-view integration
 ```

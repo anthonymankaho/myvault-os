@@ -97,9 +97,26 @@
       .city-node:hover .city-icon { filter: brightness(1.35) drop-shadow(0 0 2px #e8dcc0aa); }
       .city-node:focus-visible { outline: none; }
       .city-node:focus-visible .city-icon { filter: brightness(1.35) drop-shadow(0 0 3px #fff2a0); }
-      .city-label { font-family: var(--serif); font-size: 12px; fill: var(--text); paint-order: stroke; stroke: #0c1210; stroke-width: 3px; pointer-events: none; }
+      .city-label { font-family: var(--serif); font-size: var(--lab, 12px); fill: var(--text); paint-order: stroke; stroke: #0c1210; stroke-width: 3px; pointer-events: none; }
       .city-label-leader { fill: none; stroke: #e8dcc0; stroke-opacity: .36; stroke-width: .9; pointer-events: none; }
-      .city-troops { font-size: 8.5px; fill: var(--muted); paint-order: stroke; stroke: #0c1210; stroke-width: 2.5px; pointer-events: none; }
+      .city-troops { font-size: var(--sub, 8.5px); fill: var(--muted); paint-order: stroke; stroke: #0c1210; stroke-width: 2.5px; pointer-events: none; }
+      /* strategic map: level of detail, territory, roads, armies, siege marks */
+      .map-wrap svg { user-select: none; -webkit-user-select: none; }
+      .state-name { font-family: var(--serif); opacity: .2; font-weight: 700; pointer-events: none; transition: opacity .25s; }
+      .map-wrap svg[data-lod="2"] .state-name { opacity: .07; }
+      .map-wrap svg[data-lod="0"] .tier-minor:not(.is-selected) .city-troops { display: none; }
+      .map-wrap svg[data-lod="0"] .tier-minor:not(.is-selected) .city-label { font-size: calc(var(--lab, 12px) * .88); opacity: .86; }
+      .map-wrap svg[data-lod="0"] .city-def-ring { display: none; }
+      .city-node .city-icon { transition: filter .15s; }
+      .city-node.is-selected .city-icon { filter: drop-shadow(0 0 3px #fff2a0); }
+      .city-def-ring { opacity: .9; pointer-events: none; }
+      .city-siege { pointer-events: none; transform-box: fill-box; transform-origin: center; animation: ws-siege-pulse 1.4s ease-in-out infinite; }
+      .army-route { animation: ws-march 1.1s linear infinite; }
+      .army-marker { pointer-events: none; }
+      @keyframes ws-march { to { stroke-dashoffset: -24; } }
+      @keyframes ws-siege-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(1.12); } }
+      /* tactical board */
+      .tactic-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
       .war-grid { max-width: 100%; display: block; border-radius: 10px; }
       .war-grid .hex-cell { cursor: pointer; transition: fill .12s, stroke .12s; }
       .war-grid .hex-unit:hover { filter: brightness(1.12) drop-shadow(0 2px 3px #000b); }
@@ -218,6 +235,6 @@
   </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="./ws-ui.mjs?v=ws-4"></script>
+    <script type="module" src="./ws-ui.mjs?v=ws-5"></script>
   </body>
 </html>

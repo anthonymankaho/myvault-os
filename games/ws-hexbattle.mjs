@@ -605,7 +605,7 @@ function wallDamage(state, hb, u, seg, tactic, jit) {
   const st = unitStats(state, u);
   const w = hb.walls ? wallAt(hb, seg.c, seg.r) : null;
   const isGate = !!(w?.gate ?? seg.gate);
-  let dmg = u.troops * 0.004 * (0.6 + st.lead / 100) * (SIEGE_POWER[u.type] ?? 0.8) * jit;
+  let dmg = u.troops * 0.011 * (0.6 + st.lead / 100) * (SIEGE_POWER[u.type] ?? 0.8) * jit;
   let selfLoss = 0;
   if (tactic === "breach") { dmg *= isGate ? 2.2 : 1.6; selfLoss = 0.03; }
   return { dmg: Math.max(1, round(dmg)), selfLoss, isGate };
