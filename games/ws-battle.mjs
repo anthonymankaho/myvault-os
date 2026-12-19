@@ -270,7 +270,40 @@ export function battleRound(state, battle, attackerTactic) {
   return battle;
 }
 
+// Officers captured on the tactical board (battle.captures = [{ id, by }]) are
+// jailed in the captor's capital and struck from every roster in the battle,
+// so the result handling below never garrisons or releases them.
+export function applyBattleCaptures(state, battle) {
+  const list = battle.captures ?? [];
+  if (!list.length || battle.capturesApplied) return 0;
+  battle.capturesApplied = true;
+  const city = battle.cityId ? state.cities[battle.cityId] : null;
+  const defArmy = battle.defArmy ?? null;
+  let n = 0;
+  for (const { id, by } of list) {
+    const o = state.officers[id];
+    if (!o || o.status !== "active") continue;
+    const captor = by === "att" ? battle.attackerState : (defArmy?.state ?? city?.state);
+    if (!captor || captor === o.state) continue;
+    const cities = citiesOf(state, captor);
+    const prison = cities.find((c) => c.tier === "capital") ?? cities[0];
+    markCaptured(state, o, captor, prison?.id);
+    n += 1;
+    const strip = (arr) => (Array.isArray(arr) ? arr.filter((x) => x !== id) : arr);
+    battle.army.officers = strip(battle.army.officers);
+    if (defArmy) defArmy.officers = strip(defArmy.officers);
+    if (city) city.officers = strip(city.officers);
+    if (city?.governor === id) city.governor = null;
+    for (const army of [battle.army, defArmy]) {
+      if (army && army.commander === id) army.commander = bestCommander(state, army.officers)?.id ?? army.officers[0] ?? null;
+    }
+    log(state, `${o.name}於戰陣中被${captor}生擒。`, "capture");
+  }
+  return n;
+}
+
 export function finalizeBattle(state, battle) {
+  applyBattleCaptures(state, battle);
   const army = battle.army;
   const city = battle.cityId ? state.cities[battle.cityId] : null;
   const result = battle.result;
@@ -322,7 +355,7 @@ export function finalizeBattle(state, battle) {
       if (o) { o.status = "active"; o.state = attackerState; o.location = city.id; o.acted = false; o.wounded = Math.max(0, o.wounded); if (!city.officers.includes(id)) city.officers.push(id); }
     }
     const cmd = state.officers[army.commander];
-    if (cmd) { city.governor = cmd.id; cmd.position = "governor"; }
+    if (cmd && cmd.status === "active") { city.governor = cmd.id; cmd.position = "governor"; }
     if (battle.militia) log(state, `${city.name}民兵${battle.militia}於城破時潰散。`, "battle");
     if (army.officers.includes(state.playerOfficerId)) { const po = state.officers[state.playerOfficerId]; po.merit += 80; po.trust = clamp(po.trust + 4, 0, 100); }
     // annihilator trait: extra population loss
