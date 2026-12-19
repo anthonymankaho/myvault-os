@@ -13,7 +13,8 @@ import {
 import { DIPLOMACY_ACTIONS, DEBATE_CARDS, debateRound } from "./ws-diplomacy.mjs";
 import { RANKS, OFFICES, OFFICE_BY_KEY, officeName, affinityOf, tierOf, appointOffice, dismissOffice, zhouCommand, ZHOU_COMMANDS, careerProspect } from "./ws-court.mjs";
 import { battleRound, autoTactic, finalizeBattle, ATTACK_TACTICS, DEFEND_TACTICS, autoResolveBattle } from "./ws-battle.mjs";
-import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, gridPixel, GRID_COLS, GRID_ROWS, GRID_CELL_SIZE, GRID_MARGIN, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS, hexTacticOptions } from "./ws-hexbattle.mjs";
+import { createHexBattle, hexReachable, hexAttackTargets, hexMove, hexAttack, hexEndPlayerPhase, gridPixel, gridDist, GRID_COLS, GRID_ROWS, GRID_CELL_SIZE, GRID_MARGIN, TERRAIN_HEX_LABEL, checkConclusion, councilDeploy, councilStart, COUNCIL_ZONES, POLICIES, startDuel, duelRound, finishDuel, DUEL_STANCES, hexHide, unitStats, HEX_TACTICS, hexTacticOptions, hexStratagem, hexStratagemList, stratagemTargets, hexRetreatUnit, retreatZoneOk, wallTotals, estimateDamage, BATTLE_STRATAGEMS, counterNote, STATUS_LABELS } from "./ws-hexbattle.mjs";
+import { WEATHER_RULES, stratagemChance } from "./ws-battle-rules.mjs";
 import { commandCap, armyCap, RANK_CAP, proclaimEmperor, resolveAllegiance, isSonHolder, taskDesc, taskProgress, canDeclineTask, declineTask, DECLINE_COST, MERIT_GRADES } from "./ws-court.mjs";
 import { checkBattleEvents } from "./ws-events.mjs";
 import { SaveManager, localStorageAdapter } from "./ws-save.mjs";
@@ -54,13 +55,15 @@ function officerChoices() {
   return ids.filter((id) => OFFICER_BY_ID[id]);
 }
 const fmt = formatNumber;
+// Compact troop count: 850, 1.2k, 18k (never rounds a small force down to 0k).
+const kfmt = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(Math.round(n)));
 const stateColor = (key) => STATES[key]?.color ?? "#888";
 const stateName = (key) => STATES[key]?.name ?? "—";
 
 function compSummary(comp) {
   if (!comp) return "—";
   const parts = Object.entries(comp).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])
-    .map(([k, v]) => `${TROOP_TYPES[k]?.name ?? k}${Math.round(v / 1000)}k`);
+    .map(([k, v]) => `${TROOP_TYPES[k]?.name ?? k}${kfmt(v)}`);
   return parts.join("・") || "無";
 }
 
@@ -449,34 +452,67 @@ function renderBaseMap(under = "") {
 }
 
 function cityMarkerRadius(city) {
-  return city.tier === "capital" ? 9 : city.tier === "major" ? 7 : 5.5;
+  return city.terrain === "pass" ? 9.5 : city.tier === "capital" ? 11 : city.tier === "major" ? 9.5 : 8;
 }
 
-function cityGlyphMarkup(city, color) {
-  const scale = city.terrain === "pass"
-    ? city.tier === "major" ? 1.35 : 1.2
-    : city.tier === "capital" ? 1.5 : city.tier === "major" ? 1.32 : 1.18;
+const ICON_STROKE = "#201d17";
+// Original tiered city icons (drawn in a ±8 box, scaled per tier): palace for
+// capitals, towered walled city for major cities, a small fort tower for minor
+// ones, a gatehouse for passes. A state-coloured plate shows ownership; small
+// terrain hints (waves / trees / peak) sit under the icon.
+function cityGlyphMarkup(city, color, opts = {}) {
+  const k = city.terrain === "pass" ? (city.tier === "major" ? 1.2 : 1.1) : city.tier === "capital" ? 1.4 : city.tier === "major" ? 1.2 : 1.0;
+  const plate = `<circle r="8.3" fill="${color}" fill-opacity=".34" stroke="${color}" stroke-width="1.5"/>${city.tier === "capital" ? `<circle r="10" fill="none" stroke="#e6c65a" stroke-width=".9" stroke-dasharray="2.2 1.6"/>` : ""}`;
+  const hint = city.terrain === "river" ? `<path d="M-7 7.6q1.75-1.5 3.5 0t3.5 0t3.5 0t3.5 0" fill="none" stroke="#8fd0e2" stroke-width="1.1" stroke-linecap="round"/>`
+    : city.terrain === "forest" ? `<path d="M-10 6.2l1.8-3.8 1.8 3.8zM-7.4 6.6l1.6-3.2 1.6 3.2z" fill="#4d7a45" stroke="${ICON_STROKE}" stroke-width=".5"/>`
+      : city.terrain === "mountain" ? `<path d="M3.6 3.2l3-5.4 3 5.4zM6.3 3.2l2-3.6 2 3.6z" fill="#8c9680" stroke="${ICON_STROKE}" stroke-width=".6" stroke-linejoin="round"/>` : "";
+  const flag = (x, y) => `<path d="M${x} ${y}v-3.4l3 1.1-3 1.1" fill="${color}" stroke="${ICON_STROKE}" stroke-width=".55" stroke-linejoin="round"/>`;
+  let body;
   if (city.terrain === "pass") {
-    return `<g class="city-icon gate-icon" transform="translate(${city.x} ${city.y}) scale(${scale})" aria-hidden="true">
-      <path d="M-8 5V-1h-1.5v-3h3.5v2h2v-4h8v4h2v-2h3.5v3H8v6z" fill="#b9ad88" stroke="#201d17" stroke-width="1.1" stroke-linejoin="round"/>
-      <path d="M-5 -3v-3l5-3 5 3v3z" fill="#684b32" stroke="#201d17" stroke-width="1" stroke-linejoin="round"/>
-      <path d="M-7 -5h14M-4 -8h8" fill="none" stroke="#f0dfb2" stroke-width=".8"/>
-      <path d="M-2.4 5V2.5a2.4 2.4 0 0 1 4.8 0V5z" fill="#111814" stroke="#201d17" stroke-width=".6"/>
-      <path d="M-5 -6v-2l-3-1 3-.1v1.4M5 -6v-2l3-1-3-.1v1.4" fill="none" stroke="${color}" stroke-width="1.1" stroke-linejoin="round"/>
-      <path d="M-1 -8 0 -10 1 -8" fill="#d6c79f" stroke="#201d17" stroke-width=".6" stroke-linejoin="round"/>
-    </g>`;
+    body = `<path d="M-7 5.5V0.6h-1.3v-2.3h3v1.6h1.8v-3.4h7v3.4h1.8v-1.6h3v2.3H7v4.9z" fill="#b9ad88" stroke="${ICON_STROKE}" stroke-width=".9" stroke-linejoin="round"/>
+      <path d="M-4.2 -2.4v-2.2L0 -7.2l4.2 2.6v2.2z" fill="#684b32" stroke="${ICON_STROKE}" stroke-width=".8" stroke-linejoin="round"/>
+      <path d="M-2.2 5.5V2.9a2.2 2.2 0 0 1 4.4 0v2.6z" fill="#111814" stroke="${ICON_STROKE}" stroke-width=".5"/>${flag(0, -7.2)}`;
+  } else if (city.tier === "capital") {
+    body = `<path d="M-7 5.8H7L6 4H-6z" fill="#8f8468" stroke="${ICON_STROKE}" stroke-width=".7" stroke-linejoin="round"/>
+      <rect x="-4.6" y="0.7" width="9.2" height="3.4" fill="#cdbd92" stroke="${ICON_STROKE}" stroke-width=".7"/>
+      <rect x="-1" y="1.9" width="2" height="2.2" fill="#111814"/>
+      <path d="M-7.2 0.7 -4.6 -2.1H4.6L7.2 0.7z" fill="#8a3b2a" stroke="${ICON_STROKE}" stroke-width=".7" stroke-linejoin="round"/>
+      <rect x="-2.6" y="-4.6" width="5.2" height="2.5" fill="#d6c89f" stroke="${ICON_STROKE}" stroke-width=".6"/>
+      <path d="M-4.6 -4.6 -2.6 -7H2.6L4.6 -4.6z" fill="#a8432f" stroke="${ICON_STROKE}" stroke-width=".7" stroke-linejoin="round"/>
+      <circle cx="0" cy="-7.9" r=".95" fill="#e6c65a" stroke="${ICON_STROKE}" stroke-width=".4"/>${flag(5.8, 0.2)}${flag(-6.6, 0.2).replace("l3 1.1-3 1.1", "l-3 1.1 3 1.1")}`;
+  } else if (city.tier === "major") {
+    body = `<path d="M-7 5.6V0.2H7v5.4z" fill="#bfb28a" stroke="${ICON_STROKE}" stroke-width=".8"/>
+      <path d="M-7 -.5H7" stroke="${ICON_STROKE}" stroke-width="1.5" stroke-dasharray="1.5 1.4" fill="none"/>
+      <rect x="-7.4" y="-3.2" width="3.4" height="8.8" fill="#cfc29b" stroke="${ICON_STROKE}" stroke-width=".7"/>
+      <rect x="4" y="-3.2" width="3.4" height="8.8" fill="#cfc29b" stroke="${ICON_STROKE}" stroke-width=".7"/>
+      <path d="M-8.1 -3.2-5.7 -5.7-3.3 -3.2zM3.3 -3.2 5.7 -5.7 8.1 -3.2z" fill="#7a4c32" stroke="${ICON_STROKE}" stroke-width=".6" stroke-linejoin="round"/>
+      <rect x="-2.4" y="-3" width="4.8" height="3.2" fill="#d6c89f" stroke="${ICON_STROKE}" stroke-width=".6"/>
+      <path d="M-3.8 -3 0 -6.2 3.8 -3z" fill="#684b32" stroke="${ICON_STROKE}" stroke-width=".7" stroke-linejoin="round"/>
+      <path d="M-1.6 5.6V3.4a1.6 1.6 0 0 1 3.2 0v2.2z" fill="#111814"/>${flag(0, -6.2)}`;
+  } else {
+    body = `<rect x="-7" y="2.4" width="14" height="3.2" fill="#b4a77f" stroke="${ICON_STROKE}" stroke-width=".7"/>
+      <rect x="-2.8" y="-3" width="5.6" height="8.6" fill="#c9bc93" stroke="${ICON_STROKE}" stroke-width=".8"/>
+      <path d="M-4.2 -3 0 -6.4 4.2 -3z" fill="#7a4c32" stroke="${ICON_STROKE}" stroke-width=".7" stroke-linejoin="round"/>
+      <path d="M-1.2 5.6V3.6a1.2 1.2 0 0 1 2.4 0v2z" fill="#111814"/>${flag(0, -6.4)}`;
   }
-  const capitalRoof = city.tier === "capital"
-    ? `<path d="M-3.5 -6.1 0 -9.2 3.5 -6.1h-1.3L0 -7.7l-2.2 1.6z" fill="#c49b4d" stroke="#201d17" stroke-width=".7" stroke-linejoin="round"/>`
-    : "";
-  return `<g class="city-icon walled-city-icon" transform="translate(${city.x} ${city.y}) scale(${scale})" aria-hidden="true">
-    <path d="M-7 5V0h-1.5v-2h3v1.3h2V-3h7v2.3h2V-2h3v2H7v5z" fill="#c2b58d" stroke="#201d17" stroke-width="1" stroke-linejoin="round"/>
-    <path d="M-4 -1.6v-2.2L0 -7l4 3.2v2.2z" fill="#8a6843" stroke="#201d17" stroke-width=".9" stroke-linejoin="round"/>
-    <path d="M-6 -3.7 0 -7.5 6 -3.7H4.5L0 -6.3l-4.5 2.6z" fill="#684b32" stroke="#201d17" stroke-width=".8" stroke-linejoin="round"/>
-    ${capitalRoof}
-    <path d="M-1.5 5V2.4a1.5 1.5 0 0 1 3 0V5z" fill="#111814" stroke="#201d17" stroke-width=".55"/>
-    <path d="M4 -4.3v-2l3-.8-3-.1v1.3" fill="none" stroke="${color}" stroke-width="1.1" stroke-linejoin="round"/>
-  </g>`;
+  const cls = city.terrain === "pass" ? "gate-icon" : city.tier === "capital" ? "palace-icon" : "walled-city-icon";
+  return `<g class="city-icon ${cls}" transform="translate(${city.x} ${city.y}) scale(${k})" aria-hidden="true">${plate}${hint}${body}</g>`;
+}
+
+// Defence ring (hidden at low zoom) + pulsing marker when an army is marching to attack the city.
+function cityStatusMarkup(city, color, besieged) {
+  const R = cityMarkerRadius(city) + 3.5;
+  const pct = clamp((city.defense ?? 0) / 100, 0, 1) * 100;
+  return `<circle class="city-def-ring" cx="${city.x}" cy="${city.y}" r="${R}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" pathLength="100" stroke-dasharray="${pct.toFixed(1)} ${(100 - pct).toFixed(1)}" transform="rotate(-90 ${city.x} ${city.y})"><title>城防 ${city.defense}</title></circle>`
+    + (besieged ? `<g class="city-siege"><circle cx="${city.x}" cy="${city.y}" r="${R + 3}" fill="none" stroke="#e05252" stroke-width="1.6"/><text x="${city.x + R}" y="${city.y - R + 3}" font-size="10" text-anchor="middle" fill="#ffd0c8" stroke="#3a0f0c" stroke-width="2" paint-order="stroke">⚔</text></g>` : "");
+}
+
+function roadPath(c, n) {
+  const dx = n.x - c.x, dy = n.y - c.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const bend = (((c.id.length * 7 + n.id.length * 13) % 2) ? 1 : -1) * Math.min(14, len * 0.12);
+  const cx = (c.x + n.x) / 2 - (dy / len) * bend, cy = (c.y + n.y) / 2 + (dx / len) * bend;
+  return `M${c.x},${c.y} Q${cx.toFixed(1)},${cy.toFixed(1)} ${n.x},${n.y}`;
 }
 
 function cityLabelLayout(cities) {
@@ -517,6 +553,12 @@ function cityLabelLayout(cities) {
   return labels;
 }
 
+const MAP_MIN_ZOOM = 1, MAP_MAX_ZOOM = 4;
+// Level of detail by zoom: 0 overview, 1 regional (troops + defence rings), 2 close-up.
+const mapLod = (z) => (z >= 2.4 ? 2 : z >= 1.45 ? 1 : 0);
+// Label sizes are in map units, so they shrink as the view zooms in to keep text a steady size on screen.
+const mapScaleVars = (z) => `--lab:${(12 / (1 + (z - 1) * 0.6)).toFixed(2)}px;--sub:${(8.5 / (1 + (z - 1) * 0.6)).toFixed(2)}px`;
+const territoryCache = { sig: "", markup: "" };
 function renderMap(s) {
   const active = Object.values(s.cities).filter((c) => c.active && c.state);
   const labelPositions = cityLabelLayout(active);
@@ -526,29 +568,51 @@ function renderMap(s) {
   // of one state merge visually into a single region. Thick dark strokes mark
   // state borders (bisectors between rival cities); hairlines mark internal
   // province lines. Everything is clipped to land so fills stop at the coast.
-  const cells = active.map((c) => ({ c, poly: voronoiCell(c, active) }));
-  let fills = "", borders = "";
-  const borderSeen = new Set();
-  for (const { c, poly } of cells) {
-    if (poly.length < 3) continue;
-    const color = stateColor(c.state);
-    fills += `<path d="${polyPath(poly)}" fill="${color}" fill-opacity="0.34" stroke="#0a0f0d" stroke-opacity="0.3" stroke-width="0.8"/>`;
-    for (const { c: o, poly: opoly } of cells) {
-      if (o.state === c.state || opoly.length < 3) continue;
-      const key = [c.id, o.id].sort().join("-");
-      if (borderSeen.has(key)) continue;
-      borderSeen.add(key);
-      const mx = (c.x + o.x) / 2, my = (c.y + o.y) / 2;
-      const dx = o.x - c.x, dy = o.y - c.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const px = -dy / len, py = dx / len;
-      const seg = segmentInPoly(poly, { x: mx - px * 1200, y: my - py * 1200 }, { x: mx + px * 1200, y: my + py * 1200 });
-      if (seg && Math.hypot(seg[1].x - seg[0].x, seg[1].y - seg[0].y) > 1) {
-        borders += `<path d="M${seg[0].x.toFixed(1)},${seg[0].y.toFixed(1)} L${seg[1].x.toFixed(1)},${seg[1].y.toFixed(1)}" stroke="#0a0f0d" stroke-opacity="0.9" stroke-width="2.4" stroke-linecap="round"/>`;
+  const focusState = ui.selectedCity ? s.cities[ui.selectedCity]?.state : null;
+  const sig = active.map((c) => `${c.id}:${c.state}`).join("|") + "#" + (focusState ?? "");
+  let territories;
+  if (territoryCache.sig === sig) territories = territoryCache.markup;
+  else {
+    // Voronoi + border clipping is O(n^2); cache it until ownership or focus changes.
+    const cells = active.map((c) => ({ c, poly: voronoiCell(c, active) }));
+    let fills = "", borders = "", glow = "";
+    const borderSeen = new Set();
+    for (const { c, poly } of cells) {
+      if (poly.length < 3) continue;
+      const color = stateColor(c.state);
+      const focus = c.state === focusState;
+      fills += `<path d="${polyPath(poly)}" fill="${color}" fill-opacity="${focus ? 0.5 : 0.34}" stroke="#0a0f0d" stroke-opacity="0.3" stroke-width="0.8"/>`;
+      for (const { c: o, poly: opoly } of cells) {
+        if (o.state === c.state || opoly.length < 3) continue;
+        const key = [c.id, o.id].sort().join("-");
+        if (borderSeen.has(key)) continue;
+        borderSeen.add(key);
+        const mx = (c.x + o.x) / 2, my = (c.y + o.y) / 2;
+        const dx = o.x - c.x, dy = o.y - c.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const px = -dy / len, py = dx / len;
+        const seg = segmentInPoly(poly, { x: mx - px * 1200, y: my - py * 1200 }, { x: mx + px * 1200, y: my + py * 1200 });
+        if (seg && Math.hypot(seg[1].x - seg[0].x, seg[1].y - seg[0].y) > 1) {
+          const d = `M${seg[0].x.toFixed(1)},${seg[0].y.toFixed(1)} L${seg[1].x.toFixed(1)},${seg[1].y.toFixed(1)}`;
+          borders += `<path d="${d}" stroke="#0a0f0d" stroke-opacity="0.9" stroke-width="2.4" stroke-linecap="round"/>`;
+          // each side of a state border gets a thin line in its own colour, so ownership edges read at a glance
+          const off = 1.7, nx = dx / len, ny = dy / len;
+          glow += `<path d="${d}" transform="translate(${(-nx * off).toFixed(2)} ${(-ny * off).toFixed(2)})" stroke="${stateColor(c.state)}" stroke-opacity="0.8" stroke-width="1.2" stroke-linecap="round" fill="none"/>`;
+          glow += `<path d="${d}" transform="translate(${(nx * off).toFixed(2)} ${(ny * off).toFixed(2)})" stroke="${stateColor(o.state)}" stroke-opacity="0.8" stroke-width="1.2" stroke-linecap="round" fill="none"/>`;
+        }
       }
     }
+    // State names laid over the territories (faded out when zoomed in).
+    let names = "";
+    for (const [k, list] of Object.entries(byState)) {
+      if (list.length < 2) continue;
+      const cx = list.reduce((a, c) => a + c.x, 0) / list.length, cy = list.reduce((a, c) => a + c.y, 0) / list.length;
+      const size = clamp(16 + list.length * 2.4, 18, 34);
+      names += `<text class="state-name" x="${cx.toFixed(0)}" y="${cy.toFixed(0)}" text-anchor="middle" font-size="${size.toFixed(0)}" fill="${stateColor(k)}" letter-spacing="${(size * 0.35).toFixed(0)}">${esc(stateName(k))}</text>`;
+    }
+    territories = `<g clip-path="url(#ws-land)">${fills}${borders}${glow}</g><g class="state-names" pointer-events="none">${names}</g>`;
+    territoryCache.sig = sig; territoryCache.markup = territories;
   }
-  const territories = `<g clip-path="url(#ws-land)">${fills}${borders}</g>`;
   // Roads: ivory curved causeways between adjacent cities (RTK-style road
   // language, original geometry). Mountain/pass legs render as dashed trails.
   let edges = "";
@@ -556,96 +620,182 @@ function renderMap(s) {
   for (const c of active) for (const adj of c.adjacent) {
     const n = s.cities[adj]; if (!n?.active) continue;
     const key = [c.id, adj].sort().join("-"); if (drawn.has(key)) continue; drawn.add(key);
-    const dx = n.x - c.x, dy = n.y - c.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const bend = (((c.id.length * 7 + adj.length * 13) % 2) ? 1 : -1) * Math.min(14, len * 0.12);
-    const cx = (c.x + n.x) / 2 - (dy / len) * bend, cy = (c.y + n.y) / 2 + (dx / len) * bend;
-    const d = `M${c.x},${c.y} Q${cx.toFixed(1)},${cy.toFixed(1)} ${n.x},${n.y}`;
+    const d = roadPath(c, n);
     const rough = ["mountain", "pass"].includes(c.terrain) || ["mountain", "pass"].includes(n.terrain);
     edges += `<path d="${d}" fill="none" stroke="#0c1210" stroke-opacity="0.55" stroke-width="4.5" stroke-linecap="round"/>`;
     edges += `<path d="${d}" fill="none" stroke="#e8dcc0" stroke-opacity="${rough ? 0.5 : 0.75}" stroke-width="2.2" stroke-linecap="round"${rough ? ' stroke-dasharray="5,4"' : ""}/>`;
   }
-  let nodes = "";
+  const besiegedIds = new Set(s.armies.filter((x) => x.kind === "attack").map((x) => x.target));
+  let nodes = "", rings = "";
   for (const c of active) {
     const color = stateColor(c.state);
     const sel = c.id === ui.selectedCity;
     const r = cityMarkerRadius(c);
     const label = labelPositions.get(c.id) ?? { x: c.x, y: c.y - r - 5 };
     const labelOffset = Math.hypot(label.x - c.x, label.y - c.y) > r + 18;
-    nodes += `<g class="city-node" data-city="${c.id}">
-      ${sel ? `<circle class="city-selection" cx="${c.x}" cy="${c.y}" r="${Math.max(r + 7, c.terrain === "pass" ? 16 : 0)}" fill="none" stroke="#e6c65a" stroke-width="2"/>` : ""}
+    rings += cityStatusMarkup(c, color, besiegedIds.has(c.id));
+    nodes += `<g class="city-node tier-${c.tier}${c.terrain === "pass" ? " is-pass" : ""}${sel ? " is-selected" : ""}" data-city="${c.id}">
+      ${sel ? `<circle class="city-selection" cx="${c.x}" cy="${c.y}" r="${r + 7}" fill="none" stroke="#e6c65a" stroke-width="2"/>` : ""}
       ${cityGlyphMarkup(c, color)}
       ${labelOffset ? `<path class="city-label-leader" d="M${c.x},${c.y} L${label.x},${label.y - 4}"/>` : ""}
       <text class="city-label" x="${label.x}" y="${label.y}" text-anchor="middle">${esc(c.name)}</text>
       <text class="city-troops" x="${c.x}" y="${c.y + r + 11}" text-anchor="middle">${fmt(c.troops)}</text>
     </g>`;
   }
+  // Marching armies: dashed route in the owner's colour plus a banner that
+  // travels along the road (SMIL; frozen mid-route when reduced motion is on).
+  const reduceMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   let armies = "";
   for (const a of s.armies) {
     const from = s.cities[a.from], to = s.cities[a.target];
     if (!from || !to) continue;
-    const t = a.turnsLeft <= 0 ? 0.85 : 0.5;
-    const x = from.x + (to.x - from.x) * t, y = from.y + (to.y - from.y) * t;
     const color = stateColor(a.state);
-    armies += `<g><rect x="${x - 15}" y="${y - 10}" width="30" height="20" rx="4" fill="#0c1210" stroke="${color}" stroke-width="1.5"/><text x="${x}" y="${y + 4}" text-anchor="middle" font-size="10" fill="${color}">${a.kind === "attack" ? "⚔" : "➤"}${Math.round(a.troops / 1000)}k</text></g>`;
+    const d = roadPath(from, to);
+    const attack = a.kind === "attack";
+    const banner = `<g><path d="M0 8V-8" stroke="#201d17" stroke-width="1.6"/><path d="M0 -8h13l-3 4 3 4H0z" fill="${color}" stroke="#201d17" stroke-width="1"/><text x="5" y="-1.4" font-size="6.5" font-weight="800" fill="#fff" stroke="#201d17" stroke-width="1.4" paint-order="stroke">${attack ? "攻" : "行"}</text></g>`;
+    const tag = `<g transform="translate(0 15)"><rect x="-13" y="-6" width="26" height="11" rx="3" fill="#0c1210e0" stroke="${color}" stroke-width="1"/><text y="2.6" text-anchor="middle" font-size="7.5" font-weight="700" fill="${color}">${kfmt(a.troops)}</text></g>`;
+    const motion = (extra = "") => reduceMotion ? "" : `<animateMotion dur="${attack ? 4 : 5}s" repeatCount="indefinite" path="${d}"${extra}/>`;
+    const mid = reduceMotion ? `transform="translate(${((from.x + to.x) / 2).toFixed(1)} ${((from.y + to.y) / 2).toFixed(1)})"` : "";
+    armies += `<g class="army-marker" data-army="${a.id}">
+      <path class="army-route" d="${d}" fill="none" stroke="${color}" stroke-width="2.4" stroke-dasharray="7 5" stroke-linecap="round" opacity=".9"/>
+      <g ${mid}>${banner}${tag}${motion()}</g>
+      <title>${esc(stateName(a.state))}${attack ? "攻" : "行"}軍 ${fmt(a.troops)}：${esc(from.name)}→${esc(to.name)}</title>
+    </g>`;
   }
   const legend = Object.keys(byState).map((k) => `<span class="legend-chip" data-legend="${k}" style="color:${stateColor(k)};border-color:${stateColor(k)}66">${stateName(k)}</span>`).join("")
     + `<span class="legend-chip" style="color:#93a383;border-color:#93a38366;cursor:default">山地</span><span class="legend-chip" style="color:#5a8aaa;border-color:#5a8aaa66;cursor:default">河流</span><span class="legend-chip" style="color:#e8dcc0;border-color:#e8dcc066;cursor:default">道路</span><span class="legend-chip" style="color:#4a7a4a;border-color:#4a7a4a66;cursor:default">林地</span><span class="legend-chip" style="color:#e8dcc0;border-color:#e8dcc066;cursor:default">關隘</span>`;
   const viewWidth = 800 / ui.mapZoom, viewHeight = 520 / ui.mapZoom;
   const viewX = ui.mapCenter.x - viewWidth / 2, viewY = ui.mapCenter.y - viewHeight / 2;
-  return `<svg class="${ui.mapZoom > 1 ? "is-zoomed" : ""}" viewBox="${viewX.toFixed(2)} ${viewY.toFixed(2)} ${viewWidth.toFixed(2)} ${viewHeight.toFixed(2)}" preserveAspectRatio="xMidYMid meet" aria-label="戰國地圖" role="application" tabindex="0">
+  return `<svg class="${ui.mapZoom > 1 ? "is-zoomed" : ""}" data-lod="${mapLod(ui.mapZoom)}" style="${mapScaleVars(ui.mapZoom)}" viewBox="${viewX.toFixed(2)} ${viewY.toFixed(2)} ${viewWidth.toFixed(2)} ${viewHeight.toFixed(2)}" preserveAspectRatio="xMidYMid meet" aria-label="戰國地圖" role="application" tabindex="0">
     <defs><clipPath id="ws-land"><path d="${LAND}"/></clipPath></defs>
     <rect x="110" y="30" width="800" height="520" fill="transparent" pointer-events="all"/>
-    ${renderBaseMap(territories)}${edges}${nodes}${armies}
+    ${renderBaseMap(territories)}${edges}${rings}${nodes}${armies}
   </svg><div class="map-zoom" role="group" aria-label="地圖縮放">
     <button class="btn btn-sm" data-map-zoom="in" aria-label="放大地圖" title="放大">＋</button>
     <button class="btn btn-sm" data-map-zoom="out" aria-label="縮小地圖" title="縮小">−</button>
     <button class="btn btn-sm" data-map-zoom="reset" aria-label="重設地圖視野" title="重設視野">重設</button>
-    <span class="map-zoom-hint">放大後拖曳地圖</span>
+    <span class="map-zoom-hint">滾輪縮放・拖曳平移</span>
   </div><div class="map-legend">${legend}</div>`;
+}
+
+// Apply ui.mapZoom / ui.mapCenter to the live SVG without re-rendering the app.
+function applyMapView(map) {
+  const width = 800 / ui.mapZoom, height = 520 / ui.mapZoom;
+  ui.mapCenter = {
+    x: clamp(ui.mapCenter.x, 110 + width / 2, 910 - width / 2),
+    y: clamp(ui.mapCenter.y, 30 + height / 2, 550 - height / 2),
+  };
+  map.setAttribute("viewBox", `${(ui.mapCenter.x - width / 2).toFixed(2)} ${(ui.mapCenter.y - height / 2).toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)}`);
+  map.dataset.lod = String(mapLod(ui.mapZoom));
+  map.style.cssText = mapScaleVars(ui.mapZoom);
+  map.classList.toggle("is-zoomed", ui.mapZoom > 1);
+}
+
+// Zoom to `zoom`, keeping the map point (px, py) under the same screen position.
+function zoomMapTo(map, zoom, px, py) {
+  const next = clamp(zoom, MAP_MIN_ZOOM, MAP_MAX_ZOOM);
+  const k = ui.mapZoom / next;
+  const oldW = 800 / ui.mapZoom, oldH = 520 / ui.mapZoom;
+  const vx = ui.mapCenter.x - oldW / 2, vy = ui.mapCenter.y - oldH / 2;
+  const nx = px - (px - vx) * k, ny = py - (py - vy) * k;
+  ui.mapZoom = next;
+  ui.mapCenter = { x: nx + 400 / next, y: ny + 260 / next };
+  applyMapView(map);
+}
+
+// Smooth glide for button zoom/reset (wheel + drag update immediately).
+let mapTween = 0;
+function tweenMapTo(map, zoom, center) {
+  cancelAnimationFrame(mapTween);
+  const z0 = ui.mapZoom, c0 = { ...ui.mapCenter }, t0 = performance.now(), dur = 220;
+  const step = (now) => {
+    const t = clamp((now - t0) / dur, 0, 1), e = t * (2 - t);
+    ui.mapZoom = z0 + (zoom - z0) * e;
+    ui.mapCenter = { x: c0.x + (center.x - c0.x) * e, y: c0.y + (center.y - c0.y) * e };
+    applyMapView(map);
+    if (t < 1) mapTween = requestAnimationFrame(step);
+  };
+  mapTween = requestAnimationFrame(step);
 }
 
 function wireMap() {
   const map = app.querySelector(".map-wrap svg");
   app.querySelectorAll("[data-map-zoom]").forEach((button) => button.addEventListener("click", () => {
-    if (button.dataset.mapZoom === "reset") {
-      ui.mapZoom = 1; ui.mapCenter = { x: 510, y: 290 };
-    } else {
-      ui.mapZoom = clamp(ui.mapZoom * (button.dataset.mapZoom === "in" ? 1.25 : 0.8), 1, 2.5);
-    }
-    render();
+    if (!map) return;
+    if (button.dataset.mapZoom === "reset") { tweenMapTo(map, 1, { x: 510, y: 290 }); return; }
+    const z = clamp(ui.mapZoom * (button.dataset.mapZoom === "in" ? 1.4 : 1 / 1.4), MAP_MIN_ZOOM, MAP_MAX_ZOOM);
+    // zoom about the current view centre
+    const w = 800 / z, h = 520 / z;
+    tweenMapTo(map, z, { x: clamp(ui.mapCenter.x, 110 + w / 2, 910 - w / 2), y: clamp(ui.mapCenter.y, 30 + h / 2, 550 - h / 2) });
   }));
   if (map) {
-    let drag = null;
+    const toMap = (event) => {
+      const m = map.getScreenCTM();
+      if (!m) return { x: ui.mapCenter.x, y: ui.mapCenter.y };
+      const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(m.inverse());
+      return { x: p.x, y: p.y };
+    };
+    map.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      cancelAnimationFrame(mapTween);
+      const p = toMap(event);
+      zoomMapTo(map, ui.mapZoom * Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0017)), p.x, p.y);
+    }, { passive: false });
+    map.addEventListener("dblclick", (event) => {
+      if (event.target.closest?.(".city-node")) return;
+      const p = toMap(event);
+      const z = ui.mapZoom >= MAP_MAX_ZOOM - 0.01 ? 1 : Math.min(MAP_MAX_ZOOM, ui.mapZoom * 1.8);
+      cancelAnimationFrame(mapTween);
+      zoomMapTo(map, z, p.x, p.y);
+    });
+    // Pointer gestures: one pointer pans, two pointers pinch-zoom.
+    const pointers = new Map();
+    let pinch = null, drag = null;
     map.addEventListener("pointerdown", (event) => {
-      if (event.target.closest?.(".city-node") || ui.mapZoom <= 1) return;
-      const rect = map.getBoundingClientRect();
-      const [, , width, height] = map.viewBox.baseVal;
-      const scale = Math.min(rect.width / width, rect.height / height);
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, center: { ...ui.mapCenter }, width, height, scale };
+      if (event.target.closest?.(".city-node")) return;
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       map.setPointerCapture(event.pointerId);
-      map.classList.add("is-panning");
+      cancelAnimationFrame(mapTween);
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), zoom: ui.mapZoom };
+        drag = null;
+      } else if (ui.mapZoom > 1) {
+        const rect = map.getBoundingClientRect();
+        const { width, height } = map.viewBox.baseVal;
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, center: { ...ui.mapCenter }, scale: Math.min(rect.width / width, rect.height / height) };
+        map.classList.add("is-panning");
+      }
     });
     map.addEventListener("pointermove", (event) => {
+      if (!pointers.has(event.pointerId)) return;
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pinch && pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const mid = toMap({ clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 });
+        zoomMapTo(map, pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y) / (pinch.dist || 1), mid.x, mid.y);
+        return;
+      }
       if (!drag || drag.id !== event.pointerId) return;
-      const dx = (event.clientX - drag.x) / drag.scale;
-      const dy = (event.clientY - drag.y) / drag.scale;
-      const width = 800 / ui.mapZoom, height = 520 / ui.mapZoom;
-      ui.mapCenter = {
-        x: clamp(drag.center.x - dx, 110 + width / 2, 910 - width / 2),
-        y: clamp(drag.center.y - dy, 30 + height / 2, 550 - height / 2),
-      };
-      map.setAttribute("viewBox", `${ui.mapCenter.x - width / 2} ${ui.mapCenter.y - height / 2} ${width} ${height}`);
+      ui.mapCenter = { x: drag.center.x - (event.clientX - drag.x) / drag.scale, y: drag.center.y - (event.clientY - drag.y) / drag.scale };
+      applyMapView(map);
     });
     const stopPan = (event) => {
-      if (!drag || drag.id !== event.pointerId) return;
-      drag = null; map.classList.remove("is-panning");
+      pointers.delete(event.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (drag && drag.id === event.pointerId) { drag = null; map.classList.remove("is-panning"); }
     };
     map.addEventListener("pointerup", stopPan);
     map.addEventListener("pointercancel", stopPan);
     map.addEventListener("keydown", (event) => {
       if (event.key === "+" || event.key === "=") app.querySelector('[data-map-zoom="in"]')?.click();
-      if (event.key === "-") app.querySelector('[data-map-zoom="out"]')?.click();
+      else if (event.key === "-") app.querySelector('[data-map-zoom="out"]')?.click();
+      else if (event.key.startsWith("Arrow") && ui.mapZoom > 1) {
+        event.preventDefault();
+        const step = 60 / ui.mapZoom;
+        ui.mapCenter = { x: ui.mapCenter.x + (event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0), y: ui.mapCenter.y + (event.key === "ArrowDown" ? step : event.key === "ArrowUp" ? -step : 0) };
+        applyMapView(map);
+      }
     });
   }
   app.querySelectorAll(".city-node").forEach((g) => {
@@ -1440,12 +1590,16 @@ function troopFigure(type, color) {
   return `<path d="M-11 -2h5l2-5 4-2 4 2 2 5h5v8h-22z" fill="#9a7650" stroke="#342719" stroke-width="1.4" stroke-linejoin="round"/><path d="M-5 -5v-6l5-3 5 3v6M-3 0h6v6h-6z" fill="#d7c69d" stroke="#342719" stroke-width="1.3"/><path d="M0 -14v-4m0 0 7 2-7 2" stroke="${color}" stroke-width="1.7" stroke-linejoin="round"/>`;
 }
 
-function renderTroopPiece(u, x, y, color, selected, target) {
+function renderTroopPiece(u, x, y, color, selected, target, tip = "") {
   const glyph = TYPE_GLYPH[u.type] ?? "兵";
   const figure = troopFigure(u.type, color);
-  const opacity = u.acted ? 0.58 : 1;
+  const opacity = u.routed ? 0.45 : u.acted ? 0.58 : 1;
+  const badges = Object.entries(u.status ?? {}).filter(([, n]) => n > 0).map(([k]) => STATUS_LABELS[k]?.icon).filter(Boolean);
+  if (u.routed) badges.unshift("潰");
+  if (u.hidden) badges.unshift("伏");
+  const badgeSvg = badges.map((t, i) => `<g><circle cx="${x + 17}" cy="${y - 8 + i * 10}" r="5" fill="${t === "潰" ? "#7f1d1d" : t === "伏" ? "#1e3a5f" : "#6b2d12"}" stroke="#f0d995" stroke-width=".8"/><text x="${x + 17}" y="${y - 5 + i * 10}" text-anchor="middle" font-size="7" font-weight="800" fill="#fff1c5">${t}</text></g>`).join("");
   return `<g class="hex-unit ${selected ? "selected" : ""}" data-unit="${u.id}" role="button" tabindex="0" aria-label="${esc(u.officerId ? ui.state.officers[u.officerId]?.name : "部隊")} ${esc(TROOP_TYPES[u.type]?.name ?? u.type)} ${fmt(u.troops)}" style="cursor:pointer;opacity:${opacity}">
-    <title>${esc(u.officerId ? ui.state.officers[u.officerId]?.name ?? "" : "部隊")} · ${esc(TROOP_TYPES[u.type]?.name ?? u.type)} · ${fmt(u.troops)}</title>
+    <title>${esc(u.officerId ? ui.state.officers[u.officerId]?.name ?? "" : "部隊")} · ${esc(TROOP_TYPES[u.type]?.name ?? u.type)} · ${fmt(u.troops)}${u.routed ? " · 潰走" : ""}${tip ? " · " + esc(tip) : ""}</title>
     ${selected ? `<ellipse cx="${x}" cy="${y + 8}" rx="21" ry="18" fill="none" stroke="#f5d76e" stroke-width="2.5"/>` : ""}
     ${target ? `<ellipse cx="${x}" cy="${y + 8}" rx="21" ry="18" fill="none" stroke="#f07867" stroke-width="2.5" stroke-dasharray="4,3"/>` : ""}
     <ellipse cx="${x}" cy="${y + 17}" rx="15" ry="4" fill="#050806" opacity=".75"/>
@@ -1456,8 +1610,9 @@ function renderTroopPiece(u, x, y, color, selected, target) {
     <path d="M${x - 10} ${y + 4}l10-4 10 4-10 5z" fill="#fff0bd" opacity=".22"/>
     <g transform="translate(${x} ${y - 2})">${figure}</g>
     <text x="${x}" y="${y + 14}" text-anchor="middle" font-size="8" font-weight="800" fill="#fff1c5" stroke="#352719" stroke-width="1.8" paint-order="stroke">${glyph}</text>
-    <text x="${x}" y="${y - 17}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#f6f0dc" stroke="#0c1210" stroke-width="2.2" paint-order="stroke">${u.isCmd ? "★" : ""}${Math.round(u.troops / 1000)}k</text>
+    <text x="${x}" y="${y - 17}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#f6f0dc" stroke="#0c1210" stroke-width="2.2" paint-order="stroke">${u.isCmd ? "★" : ""}${kfmt(u.troops)}</text>
     <rect x="${x - 9}" y="${y + 21}" width="18" height="2.5" rx="1" fill="#101612"/><rect x="${x - 9}" y="${y + 21}" width="${18 * clamp(u.morale, 0, 100) / 100}" height="2.5" rx="1" fill="${u.morale > 60 ? "#68d391" : u.morale > 30 ? "#e5be5b" : "#e36a61"}"/>
+    ${badgeSvg}
   </g>`;
 }
 
@@ -1494,7 +1649,9 @@ function renderHexModal() {
   }
   const W = GRID_MARGIN * 2 + GRID_CELL_SIZE * GRID_COLS, H = GRID_MARGIN * 2 + GRID_CELL_SIZE * GRID_ROWS;
   const zone = COUNCIL_ZONES[playerSide];
+  const wallTargetAt = (c, r) => hb.targets.find((t) => t.wall && t.c === c && t.r === r);
   const fortTarget = hb.targets.some((t) => t.fort);
+  const castTargets = hb.casting && hb.selected ? stratagemTargets(s, hb, hb.selected, hb.casting) : [];
   let hexes = "";
   for (let r = 0; r < GRID_ROWS; r++) for (let c = 0; c < GRID_COLS; c++) {
     const { x, y } = gridPixel(c, r);
@@ -1502,13 +1659,20 @@ function renderHexModal() {
     const reach = hb.reachable.some(([rc, rr]) => rc === c && rr === r);
     const inZone = hb.phase === "council" && c >= zone.c0 && c <= zone.c1;
     const isFort = hb.fort && c === hb.fort.c && r === hb.fort.r;
+    const w = hb.walls?.find((q) => q.c === c && q.r === r);
+    const wTarget = w ? wallTargetAt(c, r) : null;
     const terrainArt = t === "mountain" ? `<path d="M${x - 15} ${y + 13}l9-17 9 17zM${x + 1} ${y + 13}l7-12 8 12z" fill="#bac0a1" opacity=".26"/>`
       : t === "forest" ? `<path d="M${x - 13} ${y + 12}l7-15 7 15zM${x + 1} ${y + 12}l7-15 7 15z" fill="#9bbb76" opacity=".3"/>`
       : t === "river" ? `<path d="M${x - 17} ${y - 8}q8-5 16 0t16 0M${x - 17} ${y}q8-5 16 0t16 0M${x - 17} ${y + 8}q8-5 16 0t16 0" fill="none" stroke="#80c3d4" stroke-width="1.5" opacity=".32"/>`
       : t === "pass" ? `<path d="M${x - 16} ${y + 13}V${y - 3}h8v6h6v-10h12v10h6v-6h4v16z" fill="#d0a86c" opacity=".24"/>` : "";
-    hexes += `<rect x="${GRID_MARGIN + c * GRID_CELL_SIZE + 1}" y="${GRID_MARGIN + r * GRID_CELL_SIZE + 1}" width="${GRID_CELL_SIZE - 2}" height="${GRID_CELL_SIZE - 2}" rx="4" fill="${HEX_FILL[t]}" stroke="${reach ? "#2dd4bf" : isFort && fortTarget ? "#e05252" : inZone ? "#c9a227" : "#2c3a33"}" stroke-width="${reach || inZone || isFort && fortTarget ? 2 : 1}" ${reach || inZone ? 'stroke-dasharray="4,3"' : ""} data-hex="${c},${r}" class="hex-cell"/>`;
+    const stroke = wTarget ? "#e05252" : reach ? "#2dd4bf" : isFort && fortTarget ? "#e05252" : inZone ? "#c9a227" : "#2c3a33";
+    const sw = wTarget || reach || inZone || isFort && fortTarget ? 2 : 1;
+    hexes += `<rect x="${GRID_MARGIN + c * GRID_CELL_SIZE + 1}" y="${GRID_MARGIN + r * GRID_CELL_SIZE + 1}" width="${GRID_CELL_SIZE - 2}" height="${GRID_CELL_SIZE - 2}" rx="4" fill="${w ? "#2b2822" : HEX_FILL[t]}" stroke="${stroke}" stroke-width="${sw}" ${reach || inZone ? 'stroke-dasharray="4,3"' : ""} data-hex="${c},${r}" class="hex-cell"/>`;
     hexes += `<g pointer-events="none">${terrainArt}</g>`;
+    if (w) hexes += renderWallSegment(w, x, y, !!wTarget);
     if (isFort) hexes += `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="15" fill="#e6c65a" pointer-events="none">⛫</text><text x="${x}" y="${y + 16}" text-anchor="middle" font-size="8" fill="#e6c65a" pointer-events="none">${hb.fort.defense <= 0 ? "已破" : `防${hb.fort.defense}`}</text>`;
+    if (hb.depot && c === hb.depot.c && r === hb.depot.r) hexes += `<g pointer-events="none"><rect x="${x - 13}" y="${y - 9}" width="26" height="20" rx="3" fill="#6d5a2e" stroke="#e6c65a" stroke-width="1.2"/><path d="M${x - 13} ${y - 9}l13-8 13 8z" fill="#8c7138" stroke="#e6c65a" stroke-width="1.2"/><text x="${x}" y="${y + 6}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff1c5">糧</text></g>`;
+    if (castTargets.some((q) => q.c === c && q.r === r)) hexes += `<rect x="${GRID_MARGIN + c * GRID_CELL_SIZE + 2}" y="${GRID_MARGIN + r * GRID_CELL_SIZE + 2}" width="${GRID_CELL_SIZE - 4}" height="${GRID_CELL_SIZE - 4}" rx="4" fill="#a78bfa" opacity=".22" stroke="#a78bfa" stroke-width="2" pointer-events="none"/>`;
   }
   let tokens = "";
   for (const u of hb.units) {
@@ -1517,35 +1681,53 @@ function renderHexModal() {
     const { x, y } = gridPixel(u.c, u.r);
     const color = u.side === "att" ? stateColor(b.attackerState) : stateColor(b.defenderState);
     const sel = hb.selected === u;
-    const isTarget = hb.targets.some((t) => !t.fort && t.id === u.id);
-    tokens += renderTroopPiece(u, x, y, color, sel, isTarget);
+    const isTarget = hb.targets.some((t) => !t.fort && !t.wall && t.id === u.id) || castTargets.some((t) => t.id === u.id && t !== hb.selected);
+    tokens += renderTroopPiece(u, x, y, color, sel, isTarget, hb.selected && isTarget && !hb.casting ? targetTip(s, hb, hb.selected, u) : "");
   }
+  const wx = weatherOverlay(hb.battle.weather?.id, W, H);
   const att = hb.units.filter((u) => u.side === "att").reduce((a, u) => a + u.troops, 0);
   const def = hb.units.filter((u) => u.side === "def").reduce((a, u) => a + u.troops, 0);
+  const wt = hb.walls ? wallTotals(hb) : null;
+  const sel = hb.selected && hb.selected.side === playerSide && hb.phase === "player" ? hb.selected : null;
+  const wallTargets = hb.targets.filter((t) => t.wall);
+  const tacticList = sel ? [...new Set([...hexTacticOptions(s, hb, sel), ...(wallTargets.length ? ["breach"] : [])])] : [];
+  const stratList = sel && sel.officerId ? hexStratagemList(s, hb, sel) : [];
+  const incoming = hb.reinforce.filter((r) => !r.arrived && r.side === playerSide).map((r) => r.arrive - hb.round);
+  const foeIncoming = hb.reinforce.filter((r) => !r.arrived && r.side !== playerSide).length;
+  const fWeather = hb.forecast && hb.forecast !== hb.battle.weather?.id ? WEATHER_RULES[hb.forecast] : null;
+  const rep = hb.battle.report;
+  const caps = hb.captured ?? [];
   el.innerHTML = `<div class="modal wide">
-    <div class="modal-head"><h3>戰棋・${esc(label)} <span class="weather-tag">${b.weather.name}${b.naval ? "・水戰" : ""}・第${hb.round}回合・${hb.concluded ? "戰畢" : hb.phase === "council" ? "軍議佈陣" : "你的回合"}</span></h3></div>
+    <div class="modal-head"><h3>戰棋・${esc(label)} <span class="weather-tag">${esc(b.weather.name)}${b.naval ? "・水戰" : ""}・第${Math.min(hb.round, hb.maxRounds)}/${hb.maxRounds}日・${hb.concluded ? "戰畢" : hb.phase === "council" ? "軍議佈陣" : "你的回合"}</span></h3></div>
     <div class="modal-body">
       <div class="cmd-row" style="margin:0 0 8px">
         <span class="pill" style="color:${stateColor(b.attackerState)}">攻 ${fmt(att)}</span>
         <span class="pill" style="color:${stateColor(b.defenderState)}">守 ${fmt(def)}</span>
-        ${hb.fort ? `<span class="pill" style="color:#e6c65a">城防 ${hb.fort.defense}${hb.fort.defense <= 0 ? "・城門已破，可移入佔城" : ""}</span>` : `<span class="pill" style="color:#e05252">野戰・無城壘</span>`}
-        <span class="pill">糧 ${fmt(b.army.food)}</span>
-        <span class="hint">點己方棋子→點綠格移動／點紅圈攻擊。弩兵射程2。ZOC：貼敵只能移1格。破城防後攻軍可入城壘。</span>
+        ${wt ? `<span class="pill" style="color:#e6c65a" title="城牆總耐久；城門破則可長驅直入">城牆 ${fmt(wt.hp)}/${fmt(wt.max)}${wt.gateOpen ? "・城門已破" : wt.breached ? "・已有缺口" : ""}</span>` : hb.fort ? `<span class="pill" style="color:#e6c65a">城防 ${hb.fort.defense}</span>` : `<span class="pill" style="color:#e05252">野戰・無城壘</span>`}
+        <span class="pill" title="攻方每日耗糧3%；守軍靠近糧倉會燒糧">糧 ${fmt(b.army.food)}</span>
+        <span class="pill" style="color:#a78bfa" title="計策點：施計消耗，第4、7日各補1點">計策點 攻${hb.sp.att}・守${hb.sp.def}</span>
+        ${fWeather ? `<span class="pill" title="明日天氣預報">明日：${esc(fWeather.name)}</span>` : ""}
+        ${incoming.length ? `<span class="pill" style="color:#68d391">援軍${incoming.map((n) => (n > 0 ? `${n}日後` : "將至")).join("、")}</span>` : ""}${foeIncoming ? `<span class="pill" style="color:#e36a61">敵援在途</span>` : ""}
+        <span class="hint">${esc(b.weather.desc ?? WEATHER_RULES[b.weather.id]?.desc ?? "")}</span>
       </div>
-      <svg class="war-grid" viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" style="width:100%;background:#0c1210;border:1px solid var(--line);border-radius:10px">${hexes}${tokens}</svg>
+      <svg class="war-grid" viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" style="width:100%;background:#0c1210;border:1px solid var(--line);border-radius:10px">${hexes}${tokens}${wx}</svg>
       <div class="tactic-row">
         ${hb.concluded ? `<button class="btn btn-primary" id="hex-done">繼續 ▶</button>`
         : hb.phase === "council" ? `${Object.entries(POLICIES).map(([k, v]) => `<button class="btn btn-sm ${hb.policy === k ? "sel" : ""}" data-policy="${k}" title="${v.desc}">${v.name}</button>`).join("")}<button class="btn btn-primary" id="hex-start">開戰 ▶</button><span class="hint">軍議：點己方棋子→點綠區格佈陣；選方針後開戰。</span>`
-        : `<button class="btn btn-primary" id="hex-end">結束回合 ▶</button><button class="btn btn-danger" id="hex-retreat">撤退</button><button class="btn" id="hex-auto">快速結算</button>
-          ${hb.selected && hb.selected.side === playerSide && hb.targets.length ? `<span class="hint">戰法:</span>${hexTacticOptions(s, hb, hb.selected).map((k) => `<button class="btn btn-sm ${(hb.tactic ?? "assault") === k ? "sel" : ""}" data-htactic="${k}" title="${HEX_TACTICS[k].desc}">${HEX_TACTICS[k].name}</button>`).join("")}` : ""}
-          ${hb.selected && hb.selected.side === playerSide ? `<button class="btn btn-sm" id="hex-duel">單挑</button><button class="btn btn-sm" id="hex-hide">埋伏</button><span class="pill">領兵上限${fmt(commandCap(s, hb.selected.officerId))}</span>` : ""}`}
+        : `<button class="btn btn-primary" id="hex-end">結束回合 ▶</button><button class="btn btn-danger" id="hex-retreat">全軍撤退</button><button class="btn" id="hex-auto">快速結算</button>
+          ${sel && hb.targets.length ? `<span class="hint">戰法:</span>${tacticList.map((k) => `<button class="btn btn-sm ${(hb.tactic ?? "assault") === k ? "sel" : ""}" data-htactic="${k}" title="${HEX_TACTICS[k].desc}">${HEX_TACTICS[k].name}</button>`).join("")}` : ""}
+          ${sel && stratList.length ? `<span class="hint">計策:</span>${stratList.map((st) => `<button class="btn btn-sm ${hb.casting === st.id ? "sel" : ""}" data-cast="${st.id}" ${st.usable ? "" : "disabled"} title="${esc(st.desc + (st.usable ? "" : "（" + st.reason + "）"))}">${st.name}<small>·${st.cost}</small></button>`).join("")}` : ""}
+          ${sel ? `<button class="btn btn-sm" id="hex-duel">單挑</button><button class="btn btn-sm" id="hex-hide">埋伏</button>${retreatZoneOk(hb, sel) ? `<button class="btn btn-sm" id="hex-unit-retreat" title="退出戰場，部隊保全歸隊">撤出本隊</button>` : ""}<span class="pill">領兵上限${fmt(commandCap(s, sel.officerId))}</span>` : ""}`}
       </div>
-      ${hb.concluded ? `<div class="result-msg ${hb.result === "attacker" ? (playerSide === "att" ? "ok" : "no") : (playerSide === "att" ? "no" : "ok")}">戰畢：${hb.result === "attacker" ? label + (city ? "陷落" : "勝") : hb.result === "defender" ? "攻軍潰敗" : "攻軍撤退"}。</div>` : ""}
+      ${sel && hb.targets.length && !hb.casting ? `<div class="hint" style="margin-top:6px">${hb.targets.filter((t) => !t.fort).map((t) => t.wall ? `${t.gate ? "城門" : "城牆"}(${t.c},${t.r})：預估 -${estimateDamage(s, hb, sel, t, hb.tactic === "breach" ? "breach" : "assault")}` : `${esc(unitLabel(s, t))}：預估 -${estimateDamage(s, hb, sel, t, hb.tactic ?? "assault")}${counterNote(sel.type, t.type) ? `（${counterNote(sel.type, t.type)}）` : ""}`).join("　")}</div>` : ""}
+      ${hb.casting && sel ? `<div class="hint" style="margin-top:6px;color:#a78bfa">${esc(BATTLE_STRATAGEMS[hb.casting]?.name ?? "")}：點選紫色高亮目標（成功率 ${castOdds(s, hb, sel, hb.casting)}）。</div>` : ""}
+      ${hb.concluded ? `<div class="result-msg ${hb.result === "attacker" ? (playerSide === "att" ? "ok" : "no") : (playerSide === "att" ? "no" : "ok")}">戰畢：${hb.result === "attacker" ? label + (city ? "陷落" : "勝") : hb.result === "defender" ? "攻軍潰敗" : "攻軍撤退"}。${rep ? `歷時${rep.days}日・計策${rep.casts}次・單挑${rep.duels}次・潰走${rep.routs}隊・糧倉遇襲${rep.raids}日${caps.length ? `・俘虜${caps.map((x) => esc(s.officers[x.id]?.name ?? x.id) + (x.by === playerSide ? "（我俘）" : "（被俘）")).join("、")}` : ""}` : ""}</div>` : ""}
       <div class="battle-log" id="hex-log">${hb.log.slice(-40).map((l) => `<div>${esc(l)}</div>`).join("")}</div>
     </div>
   </div>`;
   document.body.appendChild(el);
   const logEl = el.querySelector("#hex-log"); logEl.scrollTop = logEl.scrollHeight;
+  const clearSel = () => { hb.selected = null; hb.reachable = []; hb.targets = []; hb.tactic = null; hb.casting = null; };
   const after = () => {
     if (hb.concluded && !b.finalized) { finalizeBattle(s, b); checkBattleEvents(s, b); beep(180, 0.25, "triangle"); }
     renderHexModal();
@@ -1557,11 +1739,20 @@ function renderHexModal() {
       if (u.side === playerSide) { hb.selected = u; hb.reachable = []; hb.targets = []; renderHexModal(); }
       return;
     }
+    if (hb.casting && hb.selected) {
+      const res = hexStratagem(s, hb, hb.selected, hb.casting, u);
+      if (!res.ok) { toast(res.reason); return; }
+      toast(res.success ? `${BATTLE_STRATAGEMS[hb.casting].name}成功！` : `${BATTLE_STRATAGEMS[hb.casting].name}被識破。`);
+      beep(res.success ? 520 : 150, 0.12, "triangle");
+      clearSel(); after(); return;
+    }
     if (u.side === playerSide && !u.acted) {
-      hb.selected = u; hb.reachable = hexReachable(s, hb, u); hb.targets = hexAttackTargets(s, hb, u);
+      hb.selected = u; hb.tactic = null; hb.casting = null; hb.reachable = hexReachable(s, hb, u); hb.targets = hexAttackTargets(s, hb, u);
       renderHexModal(); return;
     }
-    if (hb.selected && hb.targets.some((t) => !t.fort && t.id === u.id)) { hexAttack(s, hb, hb.selected, u, hb.tactic ?? "assault"); beep(200, 0.1, "sawtooth"); hb.selected = null; hb.reachable = []; hb.targets = []; hb.tactic = null; after(); }
+    if (hb.selected && hb.targets.some((t) => !t.fort && !t.wall && t.id === u.id)) {
+      hexAttack(s, hb, hb.selected, u, hb.tactic && hb.tactic !== "breach" ? hb.tactic : "assault"); beep(200, 0.1, "sawtooth"); clearSel(); after();
+    }
   }));
   el.querySelectorAll(".hex-unit[tabindex]").forEach((g) => g.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); g.click(); }
@@ -1574,27 +1765,95 @@ function renderHexModal() {
       if (!res.ok) toast(res.reason);
       renderHexModal(); return;
     }
-    if (hb.targets.some((t) => t.fort && t.c === c && t.r === r)) { hexAttack(s, hb, hb.selected, { fort: true, c, r }, "assault"); beep(160, 0.12, "sawtooth"); hb.selected = null; hb.reachable = []; hb.targets = []; hb.tactic = null; after(); return; }
-    if (hb.reachable.some(([rc, rr]) => rc === c && rr === r)) { hexMove(s, hb, hb.selected, c, r); hb.selected = null; hb.reachable = []; hb.targets = []; after(); }
+    const wt2 = wallTargetAt(c, r);
+    if (wt2 && !hb.casting) {
+      const tac = hb.tactic === "fire" || hb.tactic === "assault" ? hb.tactic : "breach";
+      hexAttack(s, hb, hb.selected, { wall: true, c, r }, tac); beep(150, 0.14, "sawtooth"); clearSel(); after(); return;
+    }
+    if (hb.targets.some((t) => t.fort && t.c === c && t.r === r)) { hexAttack(s, hb, hb.selected, { fort: true, c, r }, "assault"); beep(160, 0.12, "sawtooth"); clearSel(); after(); return; }
+    if (hb.reachable.some(([rc, rr]) => rc === c && rr === r)) { hexMove(s, hb, hb.selected, c, r); clearSel(); after(); }
   }));
-  el.querySelectorAll("[data-policy]").forEach((b) => b.addEventListener("click", () => { hb.policy = b.dataset.policy; renderHexModal(); }));
-  el.querySelectorAll("[data-htactic]").forEach((b) => b.addEventListener("click", () => { hb.tactic = b.dataset.htactic; renderHexModal(); }));
+  el.querySelectorAll("[data-policy]").forEach((btn) => btn.addEventListener("click", () => { hb.policy = btn.dataset.policy; renderHexModal(); }));
+  el.querySelectorAll("[data-htactic]").forEach((btn) => btn.addEventListener("click", () => { hb.tactic = btn.dataset.htactic; hb.casting = null; renderHexModal(); }));
+  el.querySelectorAll("[data-cast]").forEach((btn) => btn.addEventListener("click", () => {
+    const kind = btn.dataset.cast;
+    if (BATTLE_STRATAGEMS[kind].target === "ally") {
+      const res = hexStratagem(s, hb, hb.selected, kind, hb.selected);
+      if (!res.ok) { toast(res.reason); return; }
+      toast("鼓舞三軍，士氣大振！"); beep(560, 0.12, "triangle"); clearSel(); after(); return;
+    }
+    hb.casting = hb.casting === kind ? null : kind; hb.tactic = null; renderHexModal();
+  }));
   el.querySelector("#hex-start")?.addEventListener("click", () => { councilStart(s, hb, hb.policy ?? "assault"); renderHexModal(); });
   el.querySelector("#hex-duel")?.addEventListener("click", () => {
     const u = hb.selected;
-    const foe = hb.targets.find((t) => !t.fort && t.officerId);
+    const foe = hb.targets.find((t) => !t.fort && !t.wall && t.officerId && gridDist(u.c, u.r, t.c, t.r) <= 1);
     if (!foe) { toast("須選相鄰敵方主將部隊。"); return; }
-    const res = startDuel(s, hb, u, foe);
-    if (res.ok) { hb.selected = null; hb.reachable = []; hb.targets = []; renderHexModal(); } else toast(res.reason);
+    const res = startDuel(s, hb, u, foe, { contest: true });
+    if (!res.ok) { toast(res.reason); return; }
+    if (res.refused) toast("敵將拒絕單挑，其軍士氣受挫。");
+    clearSel(); renderHexModal();
   });
   el.querySelector("#hex-hide")?.addEventListener("click", () => {
     const res = hexHide(s, hb, hb.selected);
-    if (res.ok) { hb.selected = null; hb.reachable = []; hb.targets = []; renderHexModal(); } else toast(res.reason);
+    if (res.ok) { clearSel(); renderHexModal(); } else toast(res.reason);
   });
-  el.querySelector("#hex-end")?.addEventListener("click", () => { hexEndPlayerPhase(s, hb); after(); });
+  el.querySelector("#hex-unit-retreat")?.addEventListener("click", () => {
+    const res = hexRetreatUnit(s, hb, hb.selected);
+    if (res.ok) { clearSel(); after(); } else toast(res.reason);
+  });
+  el.querySelector("#hex-end")?.addEventListener("click", () => { clearSel(); hexEndPlayerPhase(s, hb); after(); });
   el.querySelector("#hex-retreat")?.addEventListener("click", () => { hb.retreat = true; checkConclusion(s, hb); after(); });
   el.querySelector("#hex-auto")?.addEventListener("click", () => { const rb = autoResolveBattle(s, b.army); b.concluded = true; b.result = rb.result; b.finalized = true; ui.hex = null; renderBattleModal(); });
   el.querySelector("#hex-done")?.addEventListener("click", () => { ui.hex = null; ui.battle = null; advancePendingBattles(); });
+}
+
+// Helpers for the tactical board -------------------------------------------
+function unitLabel(s, u) {
+  return `${u.officerId ? s.officers[u.officerId]?.name ?? "" : ""}${TROOP_TYPES[u.type]?.name ?? u.type}`;
+}
+function targetTip(s, hb, from, to) {
+  const note = counterNote(from.type, to.type);
+  return `預估傷害 ${estimateDamage(s, hb, from, to)}${note ? "・" + note : ""}`;
+}
+function castOdds(s, hb, caster, kind) {
+  const def = BATTLE_STRATAGEMS[kind];
+  if (!def || def.target === "ally") return "100%";
+  const list = stratagemTargets(s, hb, caster, kind);
+  if (!list.length) return "—";
+  const off = s.officers[caster.officerId];
+  const ps = list.map((t) => {
+    const st = unitStats(s, t);
+    return stratagemChance(kind, { casterInt: off.stats.int, targetInt: st.int, targetWar: st.war, targetTerrain: hb.grid[t.r][t.c], weather: hb.battle.weather, traitMult: 1 });
+  });
+  const lo = Math.round(Math.min(...ps) * 100), hi = Math.round(Math.max(...ps) * 100);
+  return lo === hi ? `${lo}%` : `${lo}–${hi}%`;
+}
+// Wall segment: stone courses, crenellations, a gate door; cracks and rubble as it breaks.
+function renderWallSegment(w, x, y, targeted) {
+  const pct = clamp(w.hp / w.max, 0, 1);
+  const x0 = x - GRID_CELL_SIZE / 2 + 1, y0 = y - GRID_CELL_SIZE / 2 + 1, cw = GRID_CELL_SIZE - 2;
+  const col = pct > 0.6 ? "#8d8573" : pct > 0.3 ? "#7a6a58" : "#5d4a3d";
+  let g = `<g pointer-events="none">`;
+  if (w.hp <= 0) {
+    g += `<path d="M${x0 + 4} ${y0 + cw - 4}l8-9 7 5 8-8 8 7 6-4v9z" fill="#4b4036" stroke="#2a2218" stroke-width="1"/><text x="${x}" y="${y - 6}" text-anchor="middle" font-size="9" fill="#e36a61">${w.gate ? "門破" : "缺口"}</text>`;
+  } else {
+    g += `<rect x="${x0 + 6}" y="${y0 + 3}" width="${cw - 12}" height="${cw - 6}" fill="${col}" stroke="#2a2218" stroke-width="1.2"/>`;
+    g += `<path d="M${x0 + 6} ${y0 + 13}h${cw - 12}M${x0 + 6} ${y0 + 25}h${cw - 12}M${x0 + 6} ${y0 + 37}h${cw - 12}" stroke="#2a2218" stroke-width=".8" opacity=".6"/>`;
+    g += `<path d="M${x0 + 6} ${y0 + 3}v-3h5v3m4 0v-3h5v3m4 0v-3h5v3m4 0v-3h5v3" fill="none" stroke="#2a2218" stroke-width="1"/>`;
+    if (w.gate) g += `<path d="M${x - 9} ${y0 + cw - 3}v-16q9-12 18 0v16z" fill="#4a3320" stroke="#e6c65a" stroke-width="1.4"/><path d="M${x} ${y0 + cw - 18}v15M${x - 9} ${y0 + cw - 10}h18" stroke="#e6c65a" stroke-width=".8" opacity=".7"/>`;
+    if (pct < 0.6) g += `<path d="M${x - 6} ${y0 + 6}l4 8-3 6 5 7" fill="none" stroke="#1a140e" stroke-width="1.4"/>`;
+    g += `<rect x="${x0 + 7}" y="${y0 + cw - 2}" width="${cw - 14}" height="3" rx="1" fill="#101612"/><rect x="${x0 + 7}" y="${y0 + cw - 2}" width="${(cw - 14) * pct}" height="3" rx="1" fill="${pct > 0.6 ? "#68d391" : pct > 0.3 ? "#e5be5b" : "#e36a61"}"/>`;
+  }
+  if (targeted) g += `<rect x="${x0}" y="${y0}" width="${cw}" height="${cw}" rx="4" fill="#e05252" opacity=".16"/>`;
+  return g + `</g>`;
+}
+function weatherOverlay(id, W, H) {
+  if (id === "rain") return `<g pointer-events="none" opacity=".35" stroke="#9cc7ff" stroke-width="1">${Array.from({ length: 46 }, (_, i) => { const x = (i * 53) % W, y = (i * 37) % H; return `<path d="M${x} ${y}l-5 12"/>`; }).join("")}</g>`;
+  if (id === "snow") return `<g pointer-events="none" opacity=".55" fill="#f3f7ff">${Array.from({ length: 50 }, (_, i) => `<circle cx="${(i * 61) % W}" cy="${(i * 43) % H}" r="${1 + (i % 3) * 0.6}"/>`).join("")}</g>`;
+  if (id === "fog") return `<rect pointer-events="none" x="0" y="0" width="${W}" height="${H}" fill="#cfd8dc" opacity=".16"/><ellipse pointer-events="none" cx="${W * 0.3}" cy="${H * 0.35}" rx="140" ry="40" fill="#e6eef0" opacity=".14"/><ellipse pointer-events="none" cx="${W * 0.7}" cy="${H * 0.7}" rx="170" ry="46" fill="#e6eef0" opacity=".14"/>`;
+  if (id === "wind") return `<g pointer-events="none" opacity=".3" stroke="#d9e8c6" stroke-width="1.2" fill="none">${Array.from({ length: 12 }, (_, i) => { const x = (i * 97) % W, y = 30 + (i * 53) % (H - 40); return `<path d="M${x} ${y}q18-8 36 0t30 0"/>`; }).join("")}</g>`;
+  return "";
 }
 
 // ---- Debate modal (舌戰) ----

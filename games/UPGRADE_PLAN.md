@@ -127,8 +127,15 @@ Portrait expansion / 肖像擴充完成: The roster contains 409 officers, and c
 
 - User-requested implementation WRITTEN / verification pending · `games/ws-hexbattle.mjs` now uses square-grid neighbors and Manhattan range for gameplay. `games/ws-ui.mjs` renders square terrain cells and per-type beveled SVG miniatures. When city defense reaches 0, the fort leaves the attack-target list and becomes reachable for movement/occupation; direct attacks against a breached fort are ignored. Also guarded council deployment for field battles with no fort. `games/WARRING-STATES.md` updated. `node --check games/ws-ui.mjs`, `node --check games/ws-hexbattle.mjs`, and `git diff --check` passed. The full test suite and browser siege flow were not run; do not mark this visually or behaviorally verified yet. Do not push or publish without approval.
 
+### SAN7-level map/city/battle upgrade / 大地圖、城池、戰棋提升 (2026-12-19)
+
+- IMPLEMENTED on branch `anthonymankaho/ws-san7-upgrade`, verified: `node --test test/ws-*.test.mjs` 160/160, and in headless Chrome over local HTTP (map zoom/pan, siege with walls, 火計 stratagem, 單挑 duel, battle end). Screenshots in `docs/screenshots/ws-san7/`. Details: `WARRING-STATES.md` → *Strategic map & city icons* and *Battle depth upgrade*.
+- Built on the committed square-grid tactical board (13×9). The uncommitted square-grid/500-stat-cap/bond/25×12-town work in the owner's main clone was NOT ported; the model-AI/DeepSeek work is unchanged and not part of this change.
+- No third-party game assets, data or code were used; mechanics are generic genre ideas.
+- Still rough: 快速結算 and AI-vs-AI use the old abstract resolver; no famous-battlefield maps, covert ops or empty-fort gambit; AI is sensible but untuned; wall damage balance needs playtesting (non-siege units do only a few HP per hit); verification used headless Chrome, not a human playthrough.
+
 ## Next step / 下一步
-1. Verify square-grid movement/range and breach-to-occupation behavior with targeted fixtures and a browser siege flow; record command/browser evidence before marking complete.
+1. Square-grid movement/range and wall/gate-breach flow are now covered by `test/ws-battle-depth.test.mjs` and a headless-browser siege (see above); a human playtest and balance pass remain.
 2. Do not generate more portraits. The roster files and `OFFICER_PORTRAITS` are complete.
 3. Only if Anthony asks: serve `games/warring-states.html` over HTTP, open the career card and the officer detail modal for 伍子胥 `wuzixu`, and confirm the initials fallback still shows when that image request fails. Record the evidence here. Do not mark this done before that browser pass.
 4. Leave 公子虔 `gongziqian` as the cheek-scar portrait unless Anthony asks for another attempt.
