@@ -63,6 +63,31 @@ const ACCOUNTING_SYSTEMS = {
   }
 };
 
+// One private HTML file per financial year. The year is the 31 March year-end.
+// FY2027 is the seven months to 31 October 2026, not a closed year.
+const MINGS_YEAR_FILES = {
+  "2019": "years/MINGS_System_2019.html",
+  "2020": "years/MINGS_System_2020.html",
+  "2021": "years/MINGS_System_2021.html",
+  "2022": "years/MINGS_System_2022.html",
+  "2023": "years/MINGS_System_2023.html",
+  "2024": "years/MINGS_System_2024.html",
+  "2025": "years/MINGS_System_2025.html",
+  "2026": "years/MINGS_System_2026.html",
+  "2027": "years/MINGS_System_2027.html"
+};
+
+function accountingContentsUrl(systemKey, system, payload) {
+  if (systemKey !== "mings") return { url: system.contentsUrl };
+  const year = typeof payload?.year === "string" ? payload.year : "";
+  if (!year) return { url: system.contentsUrl };
+  const path = MINGS_YEAR_FILES[year];
+  if (!path) return { error: "Unknown MINGS financial year." };
+  return {
+    url: `https://api.github.com/repos/anthonymankaho/MEL/contents/${path}?ref=main`
+  };
+}
+
 const auditorCodeKey = (system) => `auditor-code:${system}`;
 
 // Auditor codes live in KV so the owner can set them from the Accounting
@@ -426,6 +451,8 @@ async function handleAccountingSystem(authorization, env, origin, systemKey, pay
   if (!system) {
     return errorResponse("Unknown accounting system.", 400, origin);
   }
+  const contents = accountingContentsUrl(systemKey, system, payload);
+  if (contents.error) return errorResponse(contents.error, 400, origin);
 
   // Two ways in: the visitor's own GitHub token, or a standalone access code
   // that unlocks a server-side read of the private repo (no GitHub needed).
@@ -459,7 +486,7 @@ async function handleAccountingSystem(authorization, env, origin, systemKey, pay
   }
 
   try {
-    const response = await fetch(system.contentsUrl, {
+    const response = await fetch(contents.url, {
       headers: {
         ...githubHeaders(repoAuthorization),
         Accept: "application/vnd.github.raw+json"
@@ -511,7 +538,7 @@ async function handleAccountingSystem(authorization, env, origin, systemKey, pay
         if (buffered !== null) return new Response(buffered, { status: 200, headers });
         // text() itself failed, so the original body is spent — re-fetch and
         // stream it untouched, exactly like the non-allowlist path.
-        const plain = await fetch(system.contentsUrl, {
+        const plain = await fetch(contents.url, {
           headers: {
             ...githubHeaders(repoAuthorization),
             Accept: "application/vnd.github.raw+json"

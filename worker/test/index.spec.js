@@ -368,6 +368,38 @@ describe("accounting-system action", () => {
     expect(await response.json()).toEqual({ error: "Unknown accounting system." });
   });
 
+  it("rejects a MINGS financial year outside 2019-2027", async () => {
+    const response = await worker.fetch(
+      makePagesRequest("accounting-system", { system: "mings", year: "2018" }, "Bearer token"),
+      {}
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Unknown MINGS financial year." });
+  });
+
+  it("streams one private MINGS year file when a financial year is requested", async () => {
+    const html = "<!doctype html><title>MINGS FY2019</title>";
+    const fetchMock = vi.fn().mockResolvedValue(new Response(html, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await worker.fetch(
+      makePagesRequest("accounting-system", { system: "mings", year: "2019" }, "Bearer user-token"),
+      {}
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(html);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.github.com/repos/anthonymankaho/MEL/contents/years/MINGS_System_2019.html?ref=main",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer user-token",
+          Accept: "application/vnd.github.raw+json"
+        })
+      })
+    );
+  });
+
   it.each(Object.entries(SYSTEM_URLS))(
     "streams the private %s system with no-store and the caller's GitHub authorization",
     async (key, url) => {

@@ -89,6 +89,24 @@
   <script>
     const API = "https://myvault-api.anthonym-354.workers.dev";
     const CODE_KEY = "mings_shell_code";
+    const YEAR_LABELS = {
+      "2019": "FY2019 · year ended 31 March 2019 · 截至2019年3月31日止年度",
+      "2020": "FY2020 · year ended 31 March 2020 · 截至2020年3月31日止年度",
+      "2021": "FY2021 · year ended 31 March 2021 · 截至2021年3月31日止年度",
+      "2022": "FY2022 · year ended 31 March 2022 · 截至2022年3月31日止年度",
+      "2023": "FY2023 · year ended 31 March 2023 · 截至2023年3月31日止年度",
+      "2024": "FY2024 · year ended 31 March 2024 · 截至2024年3月31日止年度",
+      "2025": "FY2025 · year ended 31 March 2025 · 截至2025年3月31日止年度",
+      "2026": "FY2026 · year ended 31 March 2026 · 截至2026年3月31日止年度",
+      "2027": "FY2027 · seven months ended 31 October 2026 · 截至2026年10月31日止七個月（非全年）"
+    };
+    const requestedYear = new URLSearchParams(location.search).get("year") || "";
+    const yearLabel = YEAR_LABELS[requestedYear] || "";
+    if (yearLabel) {
+      document.title = yearLabel + " · MINGS";
+      const brandSmall = document.querySelector(".brand small");
+      if (brandSmall) brandSmall.textContent = yearLabel;
+    }
     const gate = document.querySelector("#gate");
     const message = document.querySelector("#message");
     const loadingPanel = document.querySelector("#loading");
@@ -136,7 +154,10 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           cache: "no-store",
-          body: JSON.stringify({ action: "accounting-system", payload: { system: "mings", code } })
+          body: JSON.stringify({
+            action: "accounting-system",
+            payload: yearLabel ? { system: "mings", code, year: requestedYear } : { system: "mings", code }
+          })
         });
         if (!response.ok) {
           const result = await response.json().catch(() => ({}));
@@ -180,9 +201,13 @@
       showGate("Signed out. Enter your access code to reopen MINGS. 已登出。請輸入存取碼重新開啟。", "ok");
     });
 
-    const saved = sessionStorage.getItem(CODE_KEY);
-    if (saved) loadSystem(saved);
-    else codeInput.focus();
+    if (requestedYear && !yearLabel) {
+      showGate("That financial year is not on this system. Use FY2019 to FY2027. 此系統沒有該財政年度。請使用 FY2019 至 FY2027。", "error");
+    } else {
+      const saved = sessionStorage.getItem(CODE_KEY);
+      if (saved) loadSystem(saved);
+      else codeInput.focus();
+    }
   </script>
 </body>
 </html>

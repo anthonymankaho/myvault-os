@@ -1147,9 +1147,21 @@ const ACCOUNTING_COMPANIES = [
     branch: "MINGS",
     external: true,
     description:
-      "Independent-owner education accounting system. Opens separately with its own access code; company books are read from the private MEL repository.",
-    chips: ["Independent owner 獨立業主", "Access code 存取碼", "Education accounting 教育業會計"],
+      "Combined books rebuilt 16 Dec 2026, FY2019 to FY2026 in one file. Each financial year below opens its own books with the same access code.",
+    chips: ["Independent owner 獨立業主", "Access code 存取碼", "Combined system 綜合系統"],
   },
+];
+
+const MINGS_YEARS = [
+  { year: "2019", period: "Year ended 31 March 2019 截至2019年3月31日止年度" },
+  { year: "2020", period: "Year ended 31 March 2020 截至2020年3月31日止年度" },
+  { year: "2021", period: "Year ended 31 March 2021 截至2021年3月31日止年度" },
+  { year: "2022", period: "Year ended 31 March 2022 截至2022年3月31日止年度" },
+  { year: "2023", period: "Year ended 31 March 2023 截至2023年3月31日止年度" },
+  { year: "2024", period: "Year ended 31 March 2024 截至2024年3月31日止年度" },
+  { year: "2025", period: "Year ended 31 March 2025 截至2025年3月31日止年度" },
+  { year: "2026", period: "Year ended 31 March 2026 截至2026年3月31日止年度" },
+  { year: "2027", period: "Seven months ended 31 October 2026 截至2026年10月31日止七個月（非全年）" },
 ];
 
 const ACCOUNTING_BRANCHES = [
@@ -1169,7 +1181,7 @@ const ACCOUNTING_BRANCHES = [
     key: "MINGS",
     title: "MINGS",
     subtitle: "MINGS' EDUCATION COMPANY LIMITED 明詩教育有限公司 · independent owner 獨立業主",
-    note: "Opens in a new tab as a separate company website with its own access code. MINGS visitors do not enter the MEYER or SAL workspace. 於新分頁開啟獨立公司網站，使用專屬存取碼。MINGS 訪客不會進入 MEYER 或 SAL 工作區。",
+    note: "Opens in a new tab with its own access code. The same code opens the combined system and each financial year. MINGS visitors do not enter the MEYER or SAL workspace. 於新分頁開啟，使用專屬存取碼。同一個存取碼可開啟綜合系統及每一個財政年度。MINGS 訪客不會進入 MEYER 或 SAL 工作區。",
   },
 ];
 
@@ -1281,6 +1293,26 @@ function renderAiGroup() {
     </article>`;
 }
 
+function renderMingsYearCard(year) {
+  const partial = year.year === "2027";
+  return `
+    <article class="accounting-card accounting-tone-mings">
+      <div class="accounting-card-art" aria-hidden="true">
+        <span class="accounting-ledger-lines"></span>
+        <span class="accounting-code">FY${year.year}</span>
+        <span class="accounting-card-tag">INDEPENDENT · ACCESS CODE 獨立·存取碼</span>
+      </div>
+      <div class="accounting-card-copy">
+        <h2>MINGS FY${year.year} 明詩教育 ${year.year}年度</h2>
+        <p>${escapeHtml(year.period)}. HKD management draft, opened with the MINGS access code. <span lang="zh-Hant">港幣管理賬草稿，以 MINGS 存取碼開啟。</span></p>
+        <div class="accounting-chips"><span>FY${year.year}</span><span>${partial ? "Partial year 非全年" : "Year ended 31 March 截至3月31日"}</span><span>HKD</span></div>
+        <div class="accounting-actions">
+          <a class="button button-primary" href="systems/MINGS_System.html?year=${year.year}" target="_blank" rel="noopener noreferrer">Open FY${year.year} 開啟${year.year}年度 <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </article>`;
+}
+
 function renderAccounting() {
   const signedIn = Boolean(localStorage.getItem(TOKEN_KEY));
   const renderCard = (company) => `
@@ -1315,7 +1347,7 @@ function renderAccounting() {
         </div>
       </div>
       <p class="accounting-branch-note">${escapeHtml(branch.note)}</p>
-      <div class="accounting-grid">${members.map(renderCard).join("")}</div>
+      <div class="accounting-grid">${members.map(renderCard).join("")}${branch.key === "MINGS" ? MINGS_YEARS.map(renderMingsYearCard).join("") : ""}</div>
     </section>`;
   }).join("");
   const ownerStrip = signedIn
