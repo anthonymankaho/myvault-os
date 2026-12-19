@@ -36,6 +36,23 @@ export function weatherMoveDelta(weather, type) {
   return (isMounted(type) ? (w.mounted ?? 0) : (w.foot ?? 0));
 }
 
+// Opening weather (開戰天候) leans on the season: 春 windy/foggy, 夏 wet,
+// 秋 clear, 冬 snowy. Weights are relative; `roll` is a uniform [0,1).
+// SEASON_OF_MONTH (ws-util) maps month → 0 春 / 1 夏 / 2 秋 / 3 冬.
+export const SEASON_WEATHER = [
+  { clear: 45, rain: 15, fog: 20, wind: 20 },
+  { clear: 45, rain: 35, fog: 5, wind: 15 },
+  { clear: 60, rain: 15, fog: 10, wind: 15 },
+  { clear: 45, snow: 30, fog: 10, wind: 15 },
+];
+export function openingWeather(season, roll) {
+  const table = SEASON_WEATHER[season] ?? SEASON_WEATHER[2];
+  const total = Object.values(table).reduce((s, n) => s + n, 0);
+  let left = clamp(roll, 0, 0.999999) * total;
+  for (const [id, w] of Object.entries(table)) { left -= w; if (left < 0) return { ...WEATHER_RULES[id] }; }
+  return { ...WEATHER_RULES.clear };
+}
+
 // Weather may drift once per day (round): 18% chance, mostly to a neighbouring state.
 export const WEATHER_DRIFT = {
   clear: ["rain", "fog", "wind"], rain: ["clear", "fog", "snow"], snow: ["clear", "fog"], fog: ["clear", "rain"], wind: ["clear", "rain"],
@@ -150,6 +167,9 @@ export function duelAcceptChance({ challengerWar, defenderWar, defenderBold = fa
 }
 
 // ---- Day/supply ------------------------------------------------------------
-export const FOOD_PER_DAY_ATTACKER = 0.03;   // share of troops consumed per day
-export const FOOD_PER_DAY_DEFENDER = 0.02;
+// A board day is far shorter than a strategic month (a month of marching
+// costs 3%), so a battle day costs 1%: the standard 12% ration then lasts
+// about nine days on the board, and long sieges still need a fuller wagon.
+export const FOOD_PER_DAY_ATTACKER = 0.01;   // share of troops consumed per day
+export const FOOD_PER_DAY_DEFENDER = 0.007;
 export const DEPOT_RAID_LOSS = 0.1;          // share of attacker food burned per day an enemy sits at the depot

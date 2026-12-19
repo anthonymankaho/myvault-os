@@ -4,9 +4,11 @@
 // formation (tactic), officer traits, weather, wall defense, duels.
 
 import { TERRAIN_EFFECTS } from "./ws-data.mjs";
-import { clamp, round, chance, jitter, pick, randomInt } from "./ws-util.mjs";
+import { clamp, round, chance, jitter, randomInt, nextRandom, SEASON_OF_MONTH } from "./ws-util.mjs";
 import { traitMult, log, citiesOf, compAttack, compDefense, compTerrain, compTotal, setTroops, mergeComp, buildComp } from "./ws-engine.mjs";
 import { armyCap } from "./ws-court.mjs";
+import { openingWeather } from "./ws-battle-rules.mjs";
+import { createHexBattle, autoPlayHexBattle } from "./ws-hexbattle.mjs";
 
 export const ATTACK_TACTICS = {
   assault: { name: "強攻", en: "Assault", desc: "正規攻城，傷敵亦自損。" },
@@ -35,12 +37,6 @@ function markCaptured(state, officer, captorState, prisonCityId, loyaltyPenalty 
   }
 }
 
-const WEATHERS = [
-  { id: "clear", name: "晴", fire: 1.0, charge: 1.0 },
-  { id: "rain", name: "雨", fire: 0.4, charge: 0.85 },
-  { id: "snow", name: "雪", fire: 0.6, charge: 0.7 },
-  { id: "fog", name: "霧", fire: 0.8, charge: 0.9, stratagem: 1.2 },
-];
 
 function bestCommander(state, officers) {
   const list = officers.map((id) => state.officers[id]).filter((o) => o && o.status === "active");
@@ -67,7 +63,8 @@ export function createBattle(state, army, defArmy = null) {
     city.troops = compTotal(city.comp);
   }
   const defenderCommander = defArmy ? state.officers[defArmy.commander] : (city.governor ? state.officers[city.governor] : bestCommander(state, city.officers));
-  const weather = pick(state, WEATHERS);
+  // Opening weather follows the season (the board drifts it day by day).
+  const weather = openingWeather(SEASON_OF_MONTH[((state.month ?? 1) - 1 + 12) % 12], nextRandom(state));
   const battle = {
     id: `battle_${state.turn}_${army.id}`,
     army, defArmy, kind: defArmy ? "field" : "siege",
@@ -389,14 +386,21 @@ export function finalizeBattle(state, battle) {
   return battle;
 }
 
-export function autoResolveBattle(state, army, defArmy = null) {
-  const battle = createBattle(state, army, defArmy);
-  let guard = 0;
-  while (!battle.concluded && guard < 30) {
-    battleRound(state, battle, autoTactic(state, battle, "attacker"));
-    guard += 1;
-  }
-  if (!battle.concluded) { battle.concluded = true; battle.result = "retreat"; }
-  finalizeBattle(state, battle);
+// 快速結算 / AI-vs-AI battles. The battle is fought on the same tactical
+// board a player sees (ws-hexbattle.mjs) with the AI commanding both sides,
+// so terrain, weather, troop counters, morale and rout, supply, walls and
+// gate, stratagems, duels, reinforcements, captures and commander stats all
+// apply exactly as in a hand-played battle. Pass `existing` to resolve a
+// battle that was already created (e.g. a pending player battle); pass
+// `hb` to finish a board that is already in progress.
+export function autoResolveBattle(state, army, defArmy = null, { existing = null, hb = null } = {}) {
+  const battle = existing ?? hb?.battle ?? createBattle(state, army, defArmy);
+  const board = hb ?? createHexBattle(state, battle);
+  autoPlayHexBattle(state, board);
+  if (!battle.concluded) { battle.concluded = true; battle.result = board.result ?? "retreat"; }
+  battle.round = battle.report?.days ?? board.round;
+  battle.auto = true;
+  if (!battle.finalized) finalizeBattle(state, battle);
   return battle;
 }
+

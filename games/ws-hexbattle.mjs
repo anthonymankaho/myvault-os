@@ -9,6 +9,7 @@
 import { TROOP_TYPES, TERRAIN_EFFECTS } from "./ws-data.mjs";
 import { clamp, round, chance, jitter, nextRandom } from "./ws-util.mjs";
 import { traitMult, setTroops, takeTroops, mergeComp, compTotal } from "./ws-engine.mjs";
+import { battlefieldFor, battlefieldGrid } from "./ws-battlefields.mjs";
 import {
   WEATHER_RULES, weatherRule, weatherMoveDelta, nextWeatherId, isRanged, isMounted,
   counterMult, counterNote, TERRAIN_TAKEN, SIEGE_POWER, WALL_COL_FROM_RIGHT, wallMaxFor, gateMaxFor,
@@ -169,14 +170,18 @@ export function createHexBattle(state, battle) {
     startDefense: city ? city.defense : 0,
     walls: null, depot: null,
     maxRounds: city ? 12 : 10,
-    playerSide: battle.playerAttacker ? "att" : "def",
+    // AI-vs-AI boards count the attacker as the first mover ("player" slot).
+    playerSide: battle.playerDefender && !battle.playerAttacker ? "def" : "att",
     // depth layers
     sp: { att: 0, def: 0 }, spMax: { att: 0, def: 0 },
     captured: [], withdrawn: { att: [], def: [] }, reinforce: [],
     defStarving: 0, forecast: null, settled: false,
     stats: { casts: 0, duels: 0, routs: 0, raids: 0 },
   };
-  hb.grid = generateTerrain(state, battle.naval ? "river" : (city?.terrain ?? "plain"), !!battle.naval, hasWalls);
+  const famous = battlefieldFor(state, battle);
+  hb.battlefield = famous?.id ?? null;
+  hb.grid = famous ? battlefieldGrid(famous) : generateTerrain(state, battle.naval ? "river" : (city?.terrain ?? "plain"), !!battle.naval, hasWalls);
+  if (famous && hasWalls) for (let r = 0; r < GRID_ROWS; r++) for (let c = WALL_COL; c < GRID_COLS; c++) hb.grid[r][c] = "plain";
   if (hb.fort) hb.grid[hb.fort.r][hb.fort.c] = city.terrain === "pass" ? "pass" : "plain";
   if (hasWalls) {
     const wallHp = Math.round(wallMaxFor(city.defense) * 2.5), gateHp = Math.round(gateMaxFor(city.defense) * 2.5);
@@ -218,6 +223,7 @@ export function createHexBattle(state, battle) {
   initStratagemPoints(state, hb);
   planReinforcements(state, hb);
   hb.forecast = rollForecast(state, battle.weather?.id ?? "clear");
+  if (famous) hb.log.push(`名戰場・${famous.battle}（${famous.year}，${famous.tag}）：${famous.note}`);
   hb.log.push(`戰棋戰場：${city?.name ?? "野戰"}。${battle.weather.name}。攻方自左入，${city ? "守方據城牆與城門" : "守方自右入"}。`);
   if (hb.reinforce.length) hb.log.push(hb.reinforce.map((r) => `${r.side === "att" ? "攻方後備" : "守方援軍"}${r.amount}兵將於第${r.arrive}日抵達`).join("；") + "。");
   syncAggregates(state, hb);
@@ -965,12 +971,31 @@ export function duelRound(state, hb, pick) {
   const aSide = hb.units.find((u) => u.id === D.aId)?.side;
   const playerIsA = aSide === hb.playerSide;
   const aiUnit = hb.units.find((u) => u.id === (playerIsA ? D.dId : D.aId));
-  const pers = state.officers[aiUnit?.officerId]?.personality ?? "cautious";
+  const aiPick = aiDuelStance(state, aiUnit);
+  return computeDuelRound(state, hb, playerIsA ? pick : aiPick, playerIsA ? aiPick : pick);
+}
+
+// Stance the AI picks for a duelling unit: bold officers favour 猛攻,
+// cautious ones 固守, everyone else is even.
+export function aiDuelStance(state, unit) {
+  const pers = state.officers[unit?.officerId]?.personality ?? "cautious";
   const r = nextRoll(state);
-  const aiPick = pers === "bold" ? (r < 0.6 ? "fierce" : r < 0.8 ? "feint" : "guard")
+  return pers === "bold" ? (r < 0.6 ? "fierce" : r < 0.8 ? "feint" : "guard")
     : pers === "cautious" ? (r < 0.5 ? "guard" : r < 0.8 ? "feint" : "fierce")
     : (r < 0.34 ? "fierce" : r < 0.67 ? "feint" : "guard");
-  return computeDuelRound(state, hb, playerIsA ? pick : aiPick, playerIsA ? aiPick : pick);
+}
+
+// Fight any open duel to the end with the AI choosing both stances.
+export function autoDuel(state, hb) {
+  let guard = 0;
+  while (hb.duel && guard++ < 8) {
+    if (hb.duel.done) { finishDuel(state, hb); break; }
+    const D = hb.duel;
+    const a = hb.units.find((u) => u.id === D.aId), d = hb.units.find((u) => u.id === D.dId);
+    computeDuelRound(state, hb, aiDuelStance(state, a), aiDuelStance(state, d));
+  }
+  if (hb.duel) finishDuel(state, hb);
+  return hb;
 }
 
 export function finishDuel(state, hb) {
@@ -1239,6 +1264,36 @@ export function hexEndPlayerPhase(state, hb) {
   endDay(state, hb);
   syncAggregates(state, hb);
   checkConclusion(state, hb);
+  return hb;
+}
+
+// 快速結算 / AI-vs-AI: play the rest of this board to the end with the AI
+// commanding both sides. It drives exactly the calls a hand-played battle
+// makes (軍議 → player phase → hexEndPlayerPhase each day), so every rule —
+// terrain, weather, counters, morale/rout, supply, walls/gate, stratagems,
+// duels, reinforcements and captures — applies unchanged. Works from any
+// point: a fresh board, or one the player has already half-fought.
+export function autoPlayHexBattle(state, hb, { maxSteps = 80 } = {}) {
+  if (hb.concluded) return hb;
+  if (hb.phase === "council") councilStart(state, hb, hb.policy ?? "assault");
+  let steps = 0;
+  while (!hb.concluded && steps++ < maxSteps) {
+    autoDuel(state, hb);
+    if (hb.concluded) break;
+    // the side a player would move; a duel pauses it, then the rest act
+    for (let k = 0; k < 3 && !hb.concluded; k++) {
+      hexAiPhase(state, hb, hb.playerSide);
+      if (!hb.duel) break;
+      autoDuel(state, hb);
+    }
+    if (hb.concluded) break;
+    syncAggregates(state, hb);
+    checkConclusion(state, hb);
+    if (hb.concluded) break;
+    hexEndPlayerPhase(state, hb);           // the other side, then the day ends
+    autoDuel(state, hb);
+  }
+  if (!hb.concluded) { hb.retreat = true; syncAggregates(state, hb); checkConclusion(state, hb); }
   return hb;
 }
 

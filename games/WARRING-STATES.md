@@ -34,7 +34,9 @@ Game State is the single source of truth; the UI only renders it and calls engin
 | `ws-scenarios.mjs` | 5 scenarios (ownership/placements/relations), scripted + random **event library** (provenance-tagged) |
 | `ws-util.mjs` | Seeded RNG (mulberry32), clamp/round/jitter, calendar helpers |
 | `ws-engine.mjs` | State creation, turn flow, economy, domestic, personnel, armies/logistics, intelligence, troop composition, victory |
-| `ws-battle.mjs` | Turn-based tactical battle: tactics, terrain, supply, morale, wall, weather, duels; calculated outcome + controlled randomness |
+| `ws-battle.mjs` | Battle record (`createBattle`), finalize/captures, and `autoResolveBattle` (快速結算 / AI-vs-AI), which plays the battle out on the tactical board unattended. The older abstract formula (`battleRound`/`autoTactic`) is kept for the classic tactic modal and tools |
+| `ws-battle-rules.mjs` | Pure battle-rule data + formulas: weather (incl. seasonal opening weather), counters, terrain, walls, morale, stratagems, supply rates |
+| `ws-battlefields.mjs` | Famous-battlefield maps 名戰場 (hand-made, original 13×9 layouts) and `battlefieldFor` lookup |
 | `ws-hexbattle.mjs` | **Square-grid war-chess (戰棋) battlefield layer** (RTK6-style, original): square terrain tiles, troop-type miniatures, move points / range / ZOC, fort (city wall) breach & occupation, commander duels, supply/morale ticks; aggregates synced back to the strategic battle |
 | `ws-ai.mjs` | Score-based AI: candidate → evaluate → score → strategic modifier → risk → execute |
 | `ws-diplomacy.mjs` | gift/alliance/nap/trade/threaten/persuade/coalition/break/aid/surrender; affinity-gated (alliance needs 好感>80) |
@@ -63,7 +65,7 @@ Game State is the single source of truth; the UI only renders it and calls engin
 Rules live in `games/ws-battle-rules.mjs` (pure data + formulas, covered by `test/ws-battle-depth.test.mjs`); `ws-hexbattle.mjs` applies them. Ideas are generic strategy-genre mechanics; all code and art are original.
 
 - **Walls & gate 城牆/城門**: a wall column (col 9) with a gate (row 5). Segment HP = `wallMaxFor(city defense)`; gate = 70% of it. 破城 (breach) rams do ×1.6 (gate ×2.2) at a 3% self-loss; 火攻 vs walls/gate only works in dry weather. Defenders can stand on wall cells; a destroyed segment/gate opens the line. City defense mirrors the remaining wall.
-- **Weather 天候** (晴/雨/雪/霧/大風, drifting daily with a one-day forecast): rain/snow slow mounted/foot units and spoil fire, snow also drains attacker morale, fog cuts range and favours stratagems, 大風 boosts fire. (大風 exists only on the tactical board, not in the abstract resolver.)
+- **Weather 天候** (晴/雨/雪/霧/大風, drifting daily with a one-day forecast): rain/snow slow mounted/foot units and spoil fire, snow also drains attacker morale, fog cuts range and favours stratagems, 大風 boosts fire. Opening weather follows the season (`openingWeather`): snow only in winter, rain mostly in summer, clear skies most often in autumn.
 - **Counters 兵種相剋** (`COUNTER` table): cavalry/胡 ×1.3 vs archers/crossbow, 戈 ×1.35 vs cavalry/chariots, chariots ×1.2 vs infantry, archers/crossbow ×1.15 vs mounted, infantry ×1.15 vs shooters, elite/guard ×1.12 vs infantry/shooters; shown as `相剋×1.30` in the log and in the damage preview.
 - **Stratagems 計策 (SP-limited)**: 火計 / 混亂 / 挑撥 / 落石 / 水攻 / 鼓舞. Cost 1–2 計策點 (SP grows with commander 智力), success = f(caster 智力 vs target 智力/武力, terrain, weather), statuses (burning, confused, provoked) last a few turns.
 - **Morale, training, rout 士氣/潰走**: morale drives damage and rout; routed units flee and rally; a unit can withdraw (撤出本隊) from the retreat zone with its troops preserved.
@@ -71,8 +73,33 @@ Rules live in `games/ws-battle-rules.mjs` (pure data + formulas, covered by `tes
 - **Reinforcements 援軍**: defender reserve arrives on day 3, attacker reserve on day 4 when the source city can pay; countdown is shown in the info pills.
 - **Duel 單挑**: needs both officers present, 武力>70 and adjacency; the target may refuse (chance from relative 武力, boldness, morale) which costs them 士氣-6 — so duels cannot be farmed. 3 rounds of 猛攻/佯攻/固守.
 - **Capture 俘虜**: defeated enemy officers can be captured after the battle (`captureChance`, `applyBattleCaptures` in `ws-battle.mjs`).
-- Battles are transient (not saved); the abstract resolver `ws-battle.mjs` / 快速結算 does **not** use these rules (kept deterministic).
-- Not done: famous-battlefield maps, covert ops, empty-fort gambit, rough-road morale penalty.
+- Battles are transient (not saved). Since the unification below, 快速結算 and AI-vs-AI battles use all of these rules too.
+- Not done: covert ops, empty-fort gambit, rough-road morale penalty.
+
+### Unified battle rules + famous battlefields / 戰法統一與名戰場 (2026-12-19)
+
+**One rule set for every battle 所有戰鬥同一套規則.** `autoResolveBattle` no longer runs the old abstract formula. It builds the tactical board (`createHexBattle`) and plays it out unattended (`autoPlayHexBattle`): council with the 強攻 policy, the board AI giving orders for both sides each day, and duels fought with each officer's personality stance (`aiDuelStance`, `autoDuel`). So quick-resolve and AI-vs-AI battles now use terrain, weather, troop counters, morale and rout, depot supply, walls and gate, reinforcements, stratagems and commander stats, the same as a battle played by hand. In a battle you are watching, 快速結算 finishes the current board from where it stands instead of starting a fresh abstract fight. AI field battles keep the defending army. A full AI-vs-AI battle takes about 4 ms.
+
+快速結算與 AI 之間的戰鬥不再使用舊的抽象公式，而是建立戰棋盤並自動下完：軍議取強攻、雙方每日由戰棋 AI 下令、單挑按武將性格選招。因此地形、天候、兵種相剋、士氣潰走、糧倉補給、城牆城門、援軍、計策及武將能力全部生效，與親自指揮一致。親征時按「快速結算」會由當前局面續下，不會重開。
+
+- **Supply rate 糧耗**: a board day is far shorter than a strategic month, so daily food use is now 1% of troops for the attacker and 0.7% for the defender (was 3% / 2%). At 3%, armies starved by day 5 and almost every AI siege ended in retreat. 攻方每日耗糧 1%、守方 0.7%（原 3%／2%），否則 AI 攻城幾乎全數斷糧撤退。
+- **Consistency check 一致性**: `test/ws-quickresolve.test.mjs` runs 120 seeded quick-resolves and 120 battles driven through the player's own entry points (council, daily orders, duel rounds, end day) and requires win rate within 10 points and attacker losses within 4 points. Measured: quick 94% wins / 4.0% losses, by hand 97% / 5.3%. Directional tests then confirm that walls, morale, food, terrain, weather (snow), commander stats and troop counters each move quick results the right way.
+- **Campaign effect 戰役影響**: in a 6-seed × 60-turn AI campaign sample, city changes stayed level with the old resolver (6 vs 6). `tools/ws-balance-sim.mjs` results are unchanged in every scenario.
+- **Known limit 已知限制**: sieges of river cities (水城, e.g. 濮陽, 郢 off the famous map) use an almost all-water board, so land armies crawl and most AI sieges there end in retreat. A land-with-river board for those sieges would fix it, but it would also change hand-played river sieges, so it is left as a follow-up.
+
+**Famous battlefields 名戰場.** Seven hand-made maps are used when a battle happens at or near the place; every other battle keeps the generated map. A siege matches the besieged city; a field battle matches the road the armies were marching along (either direction). The board shows a banner with the battle, year, tag and a bilingual note, and place labels (rivers, hills, camps) on the map. Layouts are original, drawn from the written accounts below; no KOEI or other game material was used. 七幅手繪戰場，戰鬥發生於該地或附近時使用，其餘戰鬥照舊隨機生成。地圖為依史籍文字原創，未用任何 KOEI 或其他遊戲素材。
+
+| Map 戰場 | Year | Tag | Used for | Layout 佈局 | Source |
+|---|---|---|---|---|---|
+| 長平 Changping | 前262–前260 | 史實 | siege of 長平; roads 長平–上黨, 長平–武安 | 丹水 runs north–south down a valley between two ridges, with two fords | 《史記·白起王翦列傳》 |
+| 伊闕 Yique | 前293 | 史實 | siege of 洛陽; road 洛陽–宜陽 | 香山 and 龍門山 pinch the 伊水; road on the north bank, fords at both mouths | 《史記·白起王翦列傳》《水經注·伊水》 |
+| 鄢郢 Yan–Ying | 前279–前278 | 史實 | siege of 郢; road 郢–宛 | a straight canal 引水渠 aimed at the walls, marsh to the south | 《史記·白起王翦列傳》《水經注·沔水》 |
+| 邯鄲 Handan | 前259–前257 | 史實 | siege of 邯鄲; roads 邯鄲–武安, 邯鄲–鄴 | 太行 foothills to the west, 沁河 cutting across the plain before the walls | 《史記·平原君虞卿列傳》《魏公子列傳》 |
+| 即墨 Jimo | 前284–前279 | 史實 | siege of 即墨; road 即墨–臨淄 | 燕營 on open, burnable fields; 墨水 loops past the walls with fords | 《史記·田單列傳》 |
+| 桂陵 Guiling | 前354–前353 | 待考 | road 大梁–濮陽 | a road between low hills, Qi on the high ground to the right | 《史記·孫子吳起列傳》, 銀雀山漢簡《孫臏兵法·擒龐涓》 |
+| 馬陵 Maling | 前342–前341 | 待考 | roads 濮陽–朝歌, 鄴–朝歌 | one narrow road between wooded slopes (「道陝而旁多阻隘」) | 《史記·孫子吳起列傳》 |
+
+史實 = the battle and its terrain are described in the sources. 待考 = the battle is recorded but its site is disputed (桂陵: 長垣 or 菏澤; 馬陵: 大名, 范縣, 郯城 or 莘縣), so the map follows the written description and the road it is attached to is a game choice. Set `battle.battlefield = false` to force a generated map, or an id string to force a famous one.
 
 ## Core rules
 
@@ -80,7 +107,7 @@ Rules live in `games/ws-battle-rules.mjs` (pure data + formulas, covered by `tes
 - **Domestic** (each consumes one officer action/turn): 開墾/商業/城防/治安/訓練/徵兵/賑濟. Gains scale with 政治/統率/武力/魅力 and traits (屯田×1.5, 築城×1.5, 商才×1.5, 兵家×1.5, 法家+15%).
 - **Troop cap = RECRUITMENT limit, not garrison limit.** `troopCap = population × 20%`. New recruitment can never push troops above it (the math accounts for population shrinking as you recruit). Existing garrison — historical standing armies, reinforcements, captured troops merged in — **may exceed** 20%; it is never force-disbanded.
 - **Troop types (兵種)** with attack/defense/cost/terrain: 步兵 1.0/1.0, 騎兵 1.3/0.8 (plain↑), 弩兵 1.15/1.15 (pass↑), 車兵 1.25/0.9 (Spring-Autumn plain↑), 水軍 1.0/1.05 (river↑), 銳士 1.35/1.25 (elite, costly). **State-specific special troops (特殊兵種, user-specified ratings)**: 周「近」9 (royal guards), 秦「胡」6 (Hu cavalry) +「射」7 (archers, range 2), 趙「胡」6, 韓/魏/齊「戈」5 (halberdiers), 楚「卒」6 (Chu levy). Each is recruitable only by its listed states and appears in that state's starting composition. Composition is conserved through recruitment, marches, merges and battle losses; battle damage is weighted by each side's composition and terrain.
-- **Battle** is calculated, not pure RNG: troop size × commander leadership × morale × training × tactic × terrain × supply × wall × weather × troop-type × ±15% jitter. Player-involved battles open a **square-grid war-chess battlefield** (`ws-hexbattle.mjs`): units split by troop type, square movement / range (crossbow 2) / ZOC, terrain tiles, fort breach then occupation = capture, duels, supply/morale ticks; each troop type has a distinct miniature. A breached fort is a movement destination and is removed from attack targets. Walls/gate, weather, stratagems, morale/rout, depot supply, reinforcements, retreat, officer capture and duel refusal are described in *Battle depth upgrade* above. A 快速結算 button auto-resolves with the older abstract resolver; AI-vs-AI auto-resolves too.
+- **Battle** is calculated, not pure RNG: troop size × commander leadership × morale × training × tactic × terrain × supply × wall × weather × troop-type × ±15% jitter. Player-involved battles open a **square-grid war-chess battlefield** (`ws-hexbattle.mjs`): units split by troop type, square movement / range (crossbow 2) / ZOC, terrain tiles, fort breach then occupation = capture, duels, supply/morale ticks; each troop type has a distinct miniature. A breached fort is a movement destination and is removed from attack targets. Walls/gate, weather, stratagems, morale/rout, depot supply, reinforcements, retreat, officer capture and duel refusal are described in *Battle depth upgrade* above. A 快速結算 button finishes the current board unattended under the same rules; AI-vs-AI battles are played on the board unattended too (see *Unified battle rules* above).
 - **Victory**: own every active city (unification). **Defeat**: lose all cities.
 
 ## Court upgrade (v2, 2026-12-16)
@@ -127,7 +154,7 @@ Rules live in `games/ws-battle-rules.mjs` (pure data + formulas, covered by `tes
 ## P3 field battles 野戰 (2026-12-16)
 
 - Hostile armies (war flag or affinity ≤30) traversing the **same edge in opposite directions** meet mid-route at turn resolution (`resolveArrivals` pre-pass) → `battle.kind="field"` with two army refs, no city.
-- Player-involved → fort-less square-grid battle (council deployment, tactics, weather, ambush, co-op, duels all apply); win = annihilation or morale rout. AI-vs-AI → strategic auto-resolve with wall factor 1.
+- Player-involved → fort-less square-grid battle (council deployment, tactics, weather, ambush, co-op, duels all apply); win = annihilation or morale rout. AI-vs-AI → strategic auto-resolve with wall factor 1 (since 2026-12-19: played on the board unattended).
 - Aftermath: winner re-enters `state.armies` and continues its original march; loser routs (officers captured by winner); retreat merges the attacker home and the defender marches on.
 - `battleRound`/`autoTactic`/`syncAggregates`/square-grid layer parameterized via a `def = city ?? defArmy` accessor; UI shows 野戰 label and 無城壘 pill.
 
@@ -189,12 +216,12 @@ Scenarios: 前506 柏舉之戰 (春秋, 《左傳》), 前350 商鞅變法, 前3
 ## Testing
 
 ```
-node --test test/ws-*.test.mjs   # 160 tests (incl. 23 in ws-battle-depth.test.mjs)
+node --test test/ws-*.test.mjs   # 178 tests (incl. 23 in ws-battle-depth, 13 in ws-quickresolve, 5 in ws-battlefields)
 node C:\Users\User\playwright-verify\myvault_warring_states_verify.js   # standalone game, 23 checks
 node C:\Users\User\playwright-verify\myvault_ws_hub_verify.js           # hub Games-view integration
 ```
 
-Game tests cover: adjacency symmetry, ID uniqueness, scenario/officer era validity, event provenance, develop/recruit formulas, the 20% recruitment cap, march/merge, battle determinism + capture, troop-type attack/defense/terrain + composition conservation, 60-turn stability, save round-trip + validation.
+Game tests cover: adjacency symmetry, ID uniqueness, scenario/officer era validity, event provenance, develop/recruit formulas, the 20% recruitment cap, march/merge, battle determinism + capture, quick-resolve vs hand-played consistency and per-rule direction checks, famous-battlefield map validity/reachability/lookup, troop-type attack/defense/terrain + composition conservation, 60-turn stability, save round-trip + validation.
 
 ## Hub integration
 
